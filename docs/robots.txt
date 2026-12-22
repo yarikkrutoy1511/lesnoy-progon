@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://yarikkrutoy1511.github.io/lesnoy-progon/sitemap.xml

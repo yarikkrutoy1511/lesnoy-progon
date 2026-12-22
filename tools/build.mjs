@@ -33,5 +33,11 @@ for (const outDir of ['dist', 'docs']) {
   fs.writeFileSync(path.join(root, outDir, 'index.html'), html, 'utf8');
   fs.writeFileSync(path.join(root, outDir, '.nojekyll'), '', 'utf8');
 }
+// Preview и файлы для поисковых роботов — только в публикуемой папке docs.
+fs.copyFileSync(path.join(root, 'media', 'race.webp'), path.join(root, 'docs', 'preview.webp'));
+const siteUrl = 'https://yarikkrutoy1511.github.io/lesnoy-progon/';
+fs.writeFileSync(path.join(root, 'docs', 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${siteUrl}sitemap.xml\n`, 'utf8');
+const lastmod = new Date().toISOString().slice(0, 10);
+fs.writeFileSync(path.join(root, 'docs', 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${siteUrl}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>\n`, 'utf8');
 const bytes = Buffer.byteLength(html, 'utf8');
 console.log(`dist/index.html + docs/index.html — ${(bytes / 1024).toFixed(0)} КБ · ${files.length} модулей · офлайн-сборка готова`);
