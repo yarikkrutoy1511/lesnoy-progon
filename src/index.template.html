@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101712">
+  <meta name="description" content="Лесной прогон — атмосферное 3D-ралли на мощном багги по хвойной тайге: подъёмы, грязевые подъёмы, болота и живой звук турбомотора.">
+  <title>Лесной прогон — багги-ралли по северной тайге</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23131d18'/%3E%3Cpath d='M8 49h48' stroke='%23ff8a38' stroke-width='4'/%3E%3Ctext x='32' y='41' text-anchor='middle' font-family='Arial Black,Arial' font-size='29' font-weight='900' fill='%23ffedcf'%3E07%3C/text%3E%3C/svg%3E">
+  <style>%%FONTS%%</style>
+  <style>%%CSS%%</style>
+</head>
+<body>
+  <div id="app" class="app">
+    <canvas id="world" aria-label="Трёхмерная лесная трасса и багги"></canvas>
+    <div class="cinema-bars" aria-hidden="true"><i></i><i></i></div>
+    <div class="vignette" aria-hidden="true"></div>
+    <div class="grain" aria-hidden="true"></div>
+    <div id="boostOverlay" class="boost-overlay" aria-hidden="true"></div>
+    <div id="mudOverlay" class="mud-overlay" aria-hidden="true"></div>
+
+    <!-- Загрузка -->
+    <div id="loader" class="loader" role="status" aria-live="polite">
+      <div class="loader__inner">
+        <div class="loader__mark">07</div>
+        <p class="loader__eyebrow">ТАЙГА-РЕЙД ПРЕДСТАВЛЯЕТ</p>
+        <h1 class="loader__title">ЛЕСНОЙ ПРОГОН</h1>
+        <p class="loader__status" id="loaderStatus">Подгоняем багги…</p>
+        <div class="loader__bar"><i id="loaderBar"></i></div>
+        <p class="loader__hint">Грунт&nbsp;· хвоя&nbsp;· турбо</p>
+      </div>
+    </div>
+
+    <!-- Верхняя панель -->
+    <header class="topbar">
+      <div class="brand" aria-label="Тайга-рейд. Лесное багги-ралли">
+        <span class="brand__mark">07</span>
+        <span class="brand__text"><strong>ТАЙГА-РЕЙД</strong><small>ЛЕСНОЕ БАГГИ-РАЛЛИ</small></span>
+      </div>
+      <div class="topbar__tools">
+        <button class="util-btn" id="soundToggle" type="button" aria-label="Включить или выключить звук" title="Звук (M)">
+          <svg class="icon icon--sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path class="sound-waves" d="M16 8.5a5 5 0 0 1 0 7M18.7 6a9 9 0 0 1 0 12"/></svg>
+          <svg class="icon icon--sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="m16.5 9 5 6m0-6-5 6"/></svg>
+          <span id="soundLabel">Звук вкл.</span>
+        </button>
+        <button class="util-btn util-btn--square" id="fullscreenToggle" type="button" aria-label="Открыть во весь экран" title="Во весь экран (F)">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Главный экран -->
+    <section id="intro" class="intro" aria-label="Главное меню">
+      <div class="intro__content">
+        <p class="kicker"><i></i>БАГГИ-РАЛЛИ&nbsp;&nbsp;·&nbsp;&nbsp;СЕЗОН 2026</p>
+        <h1 class="intro__title"><span>ЛЕСНОЙ</span><span class="intro__title-accent">ПРОГОН</span></h1>
+        <p class="intro__lead"><strong>280 лошадей.</strong> Три болота. Один лес, который не хочет тебя отпускать.</p>
+        <p class="intro__desc">Открытый багги, живой турбомотор и грунтовый круг по хвойной тайге. Где можно — лети. Где нельзя — не выключай газ.</p>
+
+        <div class="modes" role="group" aria-label="Выбери режим заезда">
+          <button class="mode-card is-active" type="button" data-mode="timed" aria-pressed="true">
+            <span class="mode-card__icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.6 1.8M9.5 2h5M12 2v3"/></svg>
+            </span>
+            <span class="mode-card__text"><strong>Заезд на время</strong><small>Один круг · 1&nbsp;824 метра</small></span>
+            <span class="mode-card__check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m3 8.5 3 3 7-7"/></svg></span>
+          </button>
+          <button class="mode-card" type="button" data-mode="free" aria-pressed="false">
+            <span class="mode-card__icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c2.5-8 6-9 8.5-6.5S16 16 21 6"/><path d="m17 5 4 1-1 4"/><path d="M2.5 21c2-1.6 4.2-1.6 6 0M14 21c2-1.6 4.2-1.6 6 0"/></svg>
+            </span>
+            <span class="mode-card__text"><strong>Свободный выезд</strong><small>Без таймера · катайся вволю</small></span>
+            <span class="mode-card__check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m3 8.5 3 3 7-7"/></svg></span>
+          </button>
+        </div>
+
+        <div class="intro__cta">
+          <button id="startBtn" class="btn btn--primary" type="button">
+            <span>ВЫЕХАТЬ НА ТРАССУ</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg>
+          </button>
+          <span class="intro__enter">или нажми <kbd>Enter</kbd></span>
+        </div>
+        <p class="intro__sound-note">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="2"/><rect x="17" y="13" width="4" height="7" rx="2"/></svg>
+          Лучше в наушниках: мотор, жижа и лес синтезируются в реальном времени.
+        </p>
+      </div>
+
+      <aside class="field-card" aria-label="Сводка о трассе">
+        <div class="field-card__top"><span>УРОЧИЩЕ · 61°44′ С.Ш.</span><span class="signal"><i></i>НА СВЯЗИ</span></div>
+        <strong>СЕВЕРНЫЙ ТРАКТ</strong>
+        <p>Хвойная глушь, песчаные взлёты и незамерзающая топь.</p>
+        <div class="field-card__stats">
+          <div><b>1,82</b><span>км круг</span></div>
+          <div><b>26</b><span>м перепад</span></div>
+          <div><b>03</b><span>грязных участка</span></div>
+        </div>
+      </aside>
+      <div class="intro__corner"><span>ПРОТОКОЛ 07 / ЛЕСНОЙ ПРОГОН</span><span>REAL-TIME 3D · WEBGL</span></div>
+    </section>
+
+    <!-- Игровой HUD -->
+    <section id="hud" class="hud" hidden aria-label="Гоночный интерфейс">
+      <div class="stage-timer">
+        <div class="stage-timer__label"><span id="modeLabel">ЗАЕЗД НА ВРЕМЯ</span><i></i><span>СЕВЕРНЫЙ ТРАКТ</span></div>
+        <div class="stage-timer__clock" id="timer">00:00.000</div>
+        <div class="stage-timer__progress">
+          <i id="progressFill"></i>
+          <span class="stage-timer__mud stage-timer__mud--1"></span>
+          <span class="stage-timer__mud stage-timer__mud--2"></span>
+          <span class="stage-timer__mud stage-timer__mud--3"></span>
+        </div>
+        <div class="stage-timer__meta"><span id="lapLabel">КРУГ 01</span><span id="distanceLabel">0 / 1 824 М</span></div>
+      </div>
+
+      <aside class="map-panel" aria-label="Карта лесной петли">
+        <div class="map-panel__head"><span>СХЕМА ПЕТЛИ</span><span id="mapRegion">СТАРТ</span></div>
+        <svg id="minimap" viewBox="0 0 230 164" role="img" aria-label="Карта трассы с отметками болот и положением багги">
+          <defs>
+            <filter id="mapGlow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="3.2"/></filter>
+          </defs>
+          <path id="minimapShadow" class="map-road-shadow" d=""/>
+          <path id="minimapRoad" class="map-road" d=""/>
+          <path id="minimapMud" class="map-mud" d=""/>
+          <g id="mapStart" class="map-start"><circle r="3.3"/></g>
+          <g id="mapPlayer" class="map-player">
+            <circle r="10" class="map-player__glow" filter="url(#mapGlow)"/>
+            <circle r="6.2" class="map-player__ring"/>
+            <path d="M0 6.5 L4.5 -4.2 L0 -2 L-4.5 -4.2 Z"/>
+          </g>
+        </svg>
+        <div class="map-panel__legend"><span><i class="dot dot--orange"></i>топь</span><span><i class="dot dot--cream"></i>багги</span><span id="mapCompass">С</span></div>
+      </aside>
+
+      <aside class="telemetry" id="telemetry" aria-label="Состояние покрытия и колёс">
+        <div class="telemetry__head">
+          <span class="telemetry__icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 3 2M3 14c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 3 2M5 20V8m14 12V5M8 5l2-2m4 4 3-3"/></svg>
+          </span>
+          <div><span class="tiny-label">ПОД КОЛЁСАМИ</span><strong id="surfaceName">ГРУНТОВКА</strong></div>
+          <span class="surface-chip" id="surfaceChip">4×4</span>
+        </div>
+        <div class="telemetry__meters">
+          <div class="meter">
+            <div class="meter__label"><span>СЦЕПЛЕНИЕ</span><b id="gripValue">85%</b></div>
+            <div class="meter__track"><i id="gripFill" class="meter__fill meter__fill--grip"></i></div>
+          </div>
+          <div class="meter meter--slip">
+            <div class="meter__label"><span>ПРОБУКСОВКА</span><b id="slipValue">0%</b></div>
+            <div class="meter__track"><i id="slipFill" class="meter__fill meter__fill--slip"></i></div>
+          </div>
+        </div>
+        <p class="telemetry__hint" id="surfaceHint">Держи колею — лес не терпит суеты.</p>
+      </aside>
+
+      <aside class="coin-counter" id="coinCounter" aria-label="Собрано золотых монет">
+        <span class="coin-counter__icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m12 6.4 1.55 3.15 3.47.5-2.51 2.45.59 3.46L12 14.32l-3.1 1.64.59-3.46-2.51-2.45 3.47-.5L12 6.4Z"/></svg>
+        </span>
+        <span class="coin-counter__text"><small>ЗОЛОТЫЕ МОНЕТЫ</small><strong><span id="coinCount">0</span><i>/</i><span id="coinTotal">63</span></strong></span>
+      </aside>
+
+      <div class="cluster" id="cluster" aria-label="Спидометр и тахометр">
+        <canvas id="gauge" width="700" height="700" aria-hidden="true"></canvas>
+        <div class="cluster__center">
+          <span class="cluster__speed" id="speedValue">0</span>
+          <span class="cluster__unit">км/ч</span>
+        </div>
+        <div class="cluster__bottom">
+          <span class="cluster__gear-label">ПЕРЕДАЧА</span>
+          <b id="gearValue">1</b>
+          <span class="cluster__boost-label">ТУРБО</span>
+          <div class="boost-track"><i id="boostFill"></i></div>
+        </div>
+      </div>
+
+      <div class="controls-legend" aria-label="Управление">
+        <span><kbd>W</kbd><kbd>S</kbd> газ / тормоз</span>
+        <span><kbd>A</kbd><kbd>D</kbd> руль</span>
+        <span><kbd class="wide">ПРОБЕЛ</kbd> ручник</span>
+        <span><kbd class="wide">SHIFT</kbd> поддув</span>
+        <span><kbd>R</kbd> на трассу</span>
+        <span><kbd>C</kbd> камера</span>
+        <span><kbd>ESC</kbd> пауза</span>
+      </div>
+    </section>
+
+    <div id="zoneBanner" class="zone-banner" role="status" aria-live="polite">
+      <span class="zone-banner__tag" id="zoneTag">УЧАСТОК 01</span>
+      <strong id="zoneName">СОСНОВЫЙ ВЗЛЁТ</strong>
+      <p id="zoneHint">Подъём по песчаному гребню</p>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="boostFlash" class="boost-flash" aria-hidden="true">ПОДДУВ</div>
+    <div id="debugPanel" class="debug-panel" hidden></div>
+
+    <!-- Сенсорное управление -->
+    <div id="touchControls" class="touch-controls" aria-label="Сенсорное управление">
+      <div class="touch-steer">
+        <button type="button" class="touch-btn touch-btn--steer" data-touch="left" aria-label="Повернуть влево"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+        <button type="button" class="touch-btn touch-btn--steer" data-touch="right" aria-label="Повернуть вправо"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+      </div>
+      <div class="touch-pedals">
+        <button type="button" class="touch-btn touch-btn--mini touch-btn--boost" data-touch="boost">ТУРБО</button>
+        <button type="button" class="touch-btn touch-btn--mini touch-btn--hand" data-touch="handbrake">РУЧНИК</button>
+        <button type="button" class="touch-btn touch-btn--brake" data-touch="brake">ТОРМОЗ</button>
+        <button type="button" class="touch-btn touch-btn--gas" data-touch="throttle"><span>ГАЗ</span><svg viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></svg></button>
+      </div>
+    </div>
+
+    <!-- Пауза -->
+    <div id="pause" class="modal" hidden>
+      <div class="modal__scrim"></div>
+      <div class="modal__card" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+        <button class="modal__close" id="resumeX" type="button" aria-label="Продолжить заезд">×</button>
+        <span class="modal__kicker">ДВИГАТЕЛЬ НА ХОЛОСТЫХ</span>
+        <h2 id="pauseTitle">ПАУЗА</h2>
+        <p class="modal__lead">Лес никуда не денется. Передохни.</p>
+        <div class="pause-stats">
+          <div><span>ВРЕМЯ</span><b id="pauseTime">00:00.000</b></div>
+          <div><span>ПРОЙДЕНО</span><b id="pauseDistance">0 м</b></div>
+          <div><span>МАКС. СКОРОСТЬ</span><b id="pauseSpeed">0 км/ч</b></div>
+        </div>
+        <div class="sound-settings">
+          <div class="settings__title"><span>ЗВУК</span><button type="button" id="muteInPause">выключить</button></div>
+          <label><span>Общая громкость</span><input id="volumeRange" type="range" min="0" max="100" value="80"><b id="volumeOut">80</b></label>
+          <label><span>Мотор и турбина</span><input id="engineRange" type="range" min="0" max="100" value="80"><b id="engineOut">80</b></label>
+          <label><span>Шины и жижа</span><input id="tyresRange" type="range" min="0" max="100" value="80"><b id="tyresOut">80</b></label>
+          <label><span>Ветер и лес</span><input id="ambientRange" type="range" min="0" max="100" value="65"><b id="ambientOut">65</b></label>
+        </div>
+        <div class="key-guide">
+          <div><kbd>W</kbd><kbd>S</kbd><span>Газ / тормоз и задний ход</span></div>
+          <div><kbd>A</kbd><kbd>D</kbd><span>Руль (или стрелки)</span></div>
+          <div><kbd class="wide">ПРОБЕЛ</kbd><span>Ручник — закинуть корму в занос</span></div>
+          <div><kbd class="wide">SHIFT</kbd><span>Турбоподдув — больше тяги и вращения</span></div>
+          <div><kbd>R</kbd><span>Вернуть багги на осевую трассы</span></div>
+          <div><kbd>C</kbd><span>Сменить камеру · <kbd>M</kbd> звук · <kbd>F</kbd> полный экран</span></div>
+        </div>
+        <div class="modal__actions">
+          <button class="btn btn--primary" id="resumeBtn" type="button"><span>ПРОДОЛЖИТЬ</span><svg viewBox="0 0 24 24"><path d="M7 5v14l12-7L7 5Z"/></svg></button>
+          <button class="btn btn--ghost" id="restartBtn" type="button">ЗАНОВО</button>
+          <button class="btn btn--ghost" id="menuBtn" type="button">В МЕНЮ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Финиш -->
+    <div id="results" class="modal modal--finish" hidden>
+      <div class="modal__scrim"></div>
+      <div class="modal__card modal__card--finish" role="dialog" aria-modal="true" aria-labelledby="finishTitle">
+        <div class="finish__glow" aria-hidden="true"></div>
+        <span class="modal__kicker">СЕВЕРНЫЙ ТРАКТ&nbsp;&nbsp;·&nbsp;&nbsp;ЗАЕЗД ЗАВЕРШЁН</span>
+        <h2 id="finishTitle">ФИНИШ<span>!</span></h2>
+        <div class="record-badge" id="recordBadge" hidden><i></i>НОВЫЙ РЕКОРД ТРАКТЫ<i></i></div>
+        <div class="finish__time" id="resultTime">00:00.000</div>
+        <div class="finish__best"><span>ЛУЧШЕЕ ВРЕМЯ</span><strong id="bestTime">—</strong></div>
+        <div class="result-grid">
+          <div><span>МАКС. СКОРОСТЬ</span><b id="resultSpeed">0</b><small>км/ч</small></div>
+          <div><span>В ТОПЯХ</span><b id="resultMud">0.0</b><small>сек</small></div>
+          <div><span>МОНЕТЫ</span><b id="resultCoins">0 / 63</b><small>собрано</small></div>
+          <div><span>ДИСТАНЦИЯ</span><b id="resultDistance">1 824</b><small>метра</small></div>
+        </div>
+        <p class="finish__quote" id="finishQuote">Багги в грязи, лес доволен. Чистое время!</p>
+        <div class="modal__actions modal__actions--finish">
+          <button class="btn btn--primary" id="againBtn" type="button"><span>ЕЩЁ ЗАЕЗД</span><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.1M20 4v7h-7"/></svg></button>
+          <button class="btn btn--ghost" id="freeFromResultsBtn" type="button">СВОБОДНЫЙ ВЫЕЗД</button>
+          <button class="btn btn--ghost" id="resultsMenuBtn" type="button">В МЕНЮ</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="fatal" class="fatal" hidden>
+      <div class="fatal__card">
+        <span class="loader__mark">07</span>
+        <h2>Багги заглох на старте</h2>
+        <p id="fatalText">Не удалось запустить трёхмерную графику. Попробуй открыть игру в свежем Chrome, Edge или Firefox с включённым WebGL.</p>
+        <button class="btn btn--primary" type="button" onclick="location.reload()"><span>ПОПРОБОВАТЬ СНОВА</span></button>
+      </div>
+    </div>
+    <noscript><div class="fatal"><div class="fatal__card"><h2>Нужен JavaScript</h2><p>Включи JavaScript в браузере, чтобы завести багги.</p></div></div></noscript>
+  </div>
+  %%SCRIPTS%%
+</body>
+</html>

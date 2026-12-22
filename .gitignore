@@ -1,0 +1,9 @@
+# Локальные зависимости и кэши разработки
+node_modules/
+.npm-cache/
+.DS_Store
+Thumbs.db
+
+# Временные файлы сборки
+*.log
+*.tmp
