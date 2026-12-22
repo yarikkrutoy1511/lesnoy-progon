@@ -34,7 +34,9 @@ for (const outDir of ['dist', 'docs']) {
   fs.writeFileSync(path.join(root, outDir, '.nojekyll'), '', 'utf8');
 }
 // Preview и файлы для поисковых роботов — только в публикуемой папке docs.
-fs.copyFileSync(path.join(root, 'media', 'race.webp'), path.join(root, 'docs', 'preview.webp'));
+const previewOut = path.join(root, 'docs', 'preview.webp');
+if (fs.existsSync(previewOut)) fs.chmodSync(previewOut, 0o666);
+fs.copyFileSync(path.join(root, 'media', 'race.webp'), previewOut);
 const siteUrl = 'https://yarikkrutoy1511.github.io/lesnoy-progon/';
 fs.writeFileSync(path.join(root, 'docs', 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${siteUrl}sitemap.xml\n`, 'utf8');
 const lastmod = new Date().toISOString().slice(0, 10);

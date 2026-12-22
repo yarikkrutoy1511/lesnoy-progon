@@ -8,15 +8,25 @@
   const ROAD_OFFSET = 0.045;
   const SHOULDER = 1.45;
   const BLEND_WIDTH = 27;
-  const SAMPLE_COUNT = 1800;
+  const SAMPLE_COUNT = 3200;
 
   // Высотный профиль: круговая кубическая интерполяция Эрмита.
   const ELEVATION_KEYS = [
-    [0.0, 8.0], [0.04, 9.2], [0.09, 15.0], [0.14, 23.0], [0.18, 26.0],
-    [0.22, 19.0], [0.26, 8.0], [0.30, 4.5], [0.35, 4.6], [0.40, 10.0],
-    [0.45, 18.0], [0.50, 25.0], [0.54, 27.5], [0.58, 24.0], [0.63, 15.0],
-    [0.67, 7.5], [0.71, 3.0], [0.75, 2.0], [0.79, 3.5], [0.83, 3.2],
-    [0.87, 8.0], [0.91, 15.0], [0.95, 19.0], [0.98, 14.0], [1.0, 8.0],
+    [0.000, 8.0], [0.028, 8.8], [0.060, 12.5], [0.095, 18.2], [0.125, 23.0],
+    [0.148, 25.2], [0.180, 22.2], [0.215, 16.5], [0.245, 10.2], [0.268, 5.6],
+    [0.282, 4.2], [0.300, 4.6], [0.320, 7.8], [0.345, 14.2], [0.370, 19.8],
+    [0.395, 24.6], [0.415, 23.5], [0.445, 18.2], [0.475, 16.5], [0.510, 23.2],
+    [0.545, 29.4], [0.565, 32.2], [0.590, 29.5], [0.620, 23.5], [0.650, 16.8],
+    [0.680, 10.3], [0.700, 5.8], [0.716, 3.5], [0.732, 3.2], [0.752, 5.9],
+    [0.774, 11.5], [0.790, 15.8], [0.806, 20.0], [0.830, 23.8], [0.852, 21.0],
+    [0.878, 17.2], [0.903, 13.0], [0.930, 10.5], [0.951, 12.2], [0.975, 10.4],
+    [1.000, 8.0],
+  ];
+
+  // Два земляных трамплина на прямых: при достаточной скорости багги отрывается от земли.
+  const JUMP_FEATURES = [
+    { u: 0.096, height: 0.42, sigma: 3.5 },
+    { u: 0.500, height: 0.50, sigma: 3.8 },
   ];
   const ELEV_SLOPES = [];
   for (let i = 0; i < ELEVATION_KEYS.length - 1; i++) {
@@ -52,43 +62,60 @@
     return keys[0][1];
   }
 
-  // Полярная петля: плавные скоростные дуги, низины и один крутой разворот.
+  // Увеличенная петля «Северного тракта»: три выраженных языка-выступа, внутренние
+  // вырезы и волнистые прямые дают 12+ разнообразных поворотов на ~2,93 км.
+  const LOOP_SCALE = 1.12;
+  const LOOP_CENTER_X = 18.14;
+  const LOOP_CENTER_Z = 54.08;
+  const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const lobe = (d, sigma) => Math.exp(-Math.pow(wrapAngle(d) / sigma, 2));
   function loopRadius(theta) {
-    return (
-      250 +
-      55 * Math.sin(2 * theta + 0.55) +
-      40 * Math.cos(3 * theta - 0.45) +
-      25 * Math.sin(5 * theta + 1.1) +
-      12 * Math.cos(7 * theta)
+    return LOOP_SCALE * (
+      325 +
+      58 * Math.sin(2 * theta + 0.45) +
+      38 * Math.sin(3 * theta - 0.20) +
+      22 * Math.sin(5 * theta + 0.90) +
+      8 * Math.sin(7 * theta + 0.30) +
+      125 * lobe(theta - 1.12, 0.28) -
+      54 * lobe(theta - 2.38, 0.27) +
+      108 * lobe(theta - 3.88, 0.26) -
+      38 * lobe(theta - 4.72, 0.25) +
+      106 * lobe(theta - 5.48, 0.25)
     );
   }
 
   const MUD_ZONES = [
     {
-      id: 'moss', start: 0.252, end: 0.294, strength: 0.86, bog: true,
+      id: 'moss', start: 0.268, end: 0.294, strength: 0.86, bog: true,
       name: 'МШИСТАЯ ТОПЬ', tag: 'ТОПЬ 01', hint: 'Короткая топь — влетай с ходу и поддай газу',
     },
     {
-      id: 'black', start: 0.700, end: 0.744, strength: 1.0, bog: true,
+      id: 'black', start: 0.706, end: 0.732, strength: 1.0, bog: true,
       name: 'ЧЁРНАЯ ХЛЯБЬ', tag: 'ТОПЬ 02', hint: 'Короткая хлябь — держи обороты и выбирайся',
     },
     {
-      id: 'climb', start: 0.854, end: 0.878, strength: 0.64, bog: false,
+      id: 'climb', start: 0.787, end: 0.804, strength: 0.70, bog: false,
       name: 'ГРЯЗЕВОЙ ВЗВОЗ', tag: 'ПОДЪЁМ', hint: 'Скользкий подъём — газ в пол',
     },
   ];
 
   const REGIONS = [
-    { start: 0.0, end: 0.045, label: 'СТАРТОВАЯ ПОЛЯНА', kind: 'clearing', hint: 'Проверь связь и жми газ' },
-    { start: 0.045, end: 0.24, label: 'СОСНОВЫЙ ВЗЛЁТ', kind: 'climb', hint: 'Подъём по песчаному гребню' },
-    { start: 0.24, end: 0.305, label: 'МШИСТАЯ ТОПЬ', kind: 'bog', hint: 'Короткая топь — влетай с ходу и поддай газу', mud: 'moss' },
-    { start: 0.305, end: 0.445, label: 'ХРЕБЕТ ВЕТРОВ', kind: 'climb', hint: 'Открытый склон и резкие связки' },
-    { start: 0.445, end: 0.625, label: 'ВЕРШИНА', kind: 'ridge', hint: 'Высшая точка трассы · 418 м' },
-    { start: 0.625, end: 0.690, label: 'СПУСК К НИЗИНЕ', kind: 'descent', hint: 'Тормози до входа в топь' },
-    { start: 0.690, end: 0.752, label: 'ЧЁРНАЯ ХЛЯБЬ', kind: 'bog', hint: 'Короткая хлябь — держи обороты и выбирайся', mud: 'black' },
-    { start: 0.752, end: 0.854, label: 'ЕЛЬНИК', kind: 'forest', hint: 'Узкая колея между стволами' },
-    { start: 0.854, end: 0.882, label: 'ГРЯЗЕВОЙ ВЗВОЗ', kind: 'climb', hint: 'Скользкий подъём — газ в пол', mud: 'climb' },
-    { start: 0.882, end: 1.0, label: 'ОБРАТНЫЙ ХОД', kind: 'finish', hint: 'Разворот и финишная прямая' },
+    { start: 0.000, end: 0.045, label: 'СТАРТОВАЯ ПОЛЯНА', kind: 'clearing', tag: 'СТАРТ · СЕВЕРНЫЙ ТРАКТ', hint: 'Проверь связь и жми газ' },
+    { start: 0.045, end: 0.155, label: 'СОСНОВЫЙ ВЗЛЁТ', kind: 'climb', tag: 'ПОДЪЁМ · ТРАМПЛИН ВПЕРЕДИ', hint: 'Первый тягун к солнечному гребню' },
+    { start: 0.155, end: 0.218, label: 'ВЕРХНЯЯ ГРЯДА', kind: 'ridge', tag: 'ВОЛНИСТЫЙ ГРЕБЕНЬ', hint: 'Скоростной спуск по сосновому хребту' },
+    { start: 0.218, end: 0.252, label: 'СПУСК К ТОПИ', kind: 'descent', tag: 'КРУТОЙ СПУСК', hint: 'Сбрось скорость перед жижей' },
+    { start: 0.252, end: 0.314, label: 'МШИСТАЯ ТОПЬ', kind: 'bog', tag: 'БОЛОТО · ОПАСНЫЙ УЧАСТОК', hint: 'Короткая топь — влетай с ходу и поддай газу', mud: 'moss' },
+    { start: 0.314, end: 0.404, label: 'СОПКИ ВЕТРОВ', kind: 'climb', tag: 'КАСКАД ПОДЪЁМОВ', hint: 'Резкие связки и слепые вершины среди елей' },
+    { start: 0.404, end: 0.468, label: 'РУЧЕЙНЫЙ СПУСК', kind: 'descent', tag: 'БЫСТРЫЙ СПУСК', hint: 'Тормози до входа в связку поворотов' },
+    { start: 0.468, end: 0.563, label: 'ПОДЪЁМ К ВЕРШИНЕ', kind: 'climb', tag: 'ГЛАВНЫЙ ТЯГУН', hint: 'Самый длинный подъём — не сбрасывай газ' },
+    { start: 0.563, end: 0.602, label: 'ВЕРШИНА', kind: 'ridge', tag: 'ВЫСШАЯ ТОЧКА МАРШРУТА · 32 М', hint: 'Открывается весь Северный тракт' },
+    { start: 0.602, end: 0.690, label: 'ДЛИННЫЙ СПУСК', kind: 'descent', tag: 'ДЛИННЫЙ СПУСК', hint: 'Держи траекторию перед второй топью' },
+    { start: 0.690, end: 0.756, label: 'ЧЁРНАЯ ХЛЯБЬ', kind: 'bog', tag: 'БОЛОТО · ОПАСНЫЙ УЧАСТОК', hint: 'Короткая хлябь — держи обороты и выбирайся', mud: 'black' },
+    { start: 0.756, end: 0.787, label: 'ЕЛЬНИК', kind: 'forest', tag: 'ТЁМНАЯ ЧАЩА', hint: 'Узкая колея между стволами' },
+    { start: 0.787, end: 0.812, label: 'ГРЯЗЕВОЙ ВЗВОЗ', kind: 'climb', tag: 'МОКРЫЙ ПОДЪЁМ', hint: 'Скользкий подъём — турбоподдув и газ в пол', mud: 'climb' },
+    { start: 0.812, end: 0.870, label: 'ТИХАЯ ГРЯДА', kind: 'ridge', tag: 'БЕРЁЗОВЫЙ ГРЕБЕНЬ', hint: 'Волнистый спуск среди золотых берёз' },
+    { start: 0.870, end: 0.930, label: 'ТЁМНЫЙ ЕЛЬНИК', kind: 'forest', tag: 'ЛЕСНЫЕ ШПИЛЬКИ', hint: 'Крутой спуск и тесные повороты в чаще' },
+    { start: 0.930, end: 1.000, label: 'ОБРАТНЫЙ ХОД', kind: 'finish', tag: 'ФИНИШНЫЙ ОТРЕЗОК', hint: 'Разворот и финишная прямая' },
   ];
 
   function baseHeight(x, z) {
@@ -109,25 +136,31 @@
       this.count = SAMPLE_COUNT;
       this.mudZones = MUD_ZONES;
       this.regions = REGIONS;
+      this.jumpFeatures = JUMP_FEATURES;
       this.startU = 0.0062;
 
       const controls = [];
-      const controlCount = 36;
+      const controlCount = 60;
       for (let i = 0; i < controlCount; i++) {
         const f = i / controlCount;
         const theta = f * TAU;
         const r = loopRadius(theta);
-        controls.push(new THREE.Vector3(r * Math.cos(theta), elevationAt(f), r * Math.sin(theta)));
+        controls.push(new THREE.Vector3(
+          r * Math.cos(theta) - LOOP_CENTER_X,
+          elevationAt(f),
+          r * Math.sin(theta) - LOOP_CENTER_Z
+        ));
       }
       this.controlPoints = controls;
       this.curve = new THREE.CatmullRomCurve3(controls, true, 'centripetal', 0.5);
-      this.curve.arcLengthDivisions = 2600;
+      this.curve.arcLengthDivisions = 5200;
       this.length = this.curve.getLength();
       this.lenSeg = this.length / this.count;
 
       this.samples = [];
       const points = [];
       for (let i = 0; i < this.count; i++) points.push(this.curve.getPointAt(i / this.count));
+      for (let i = 0; i < this.count; i++) points[i].y += this.bumpHeightAt(i / this.count);
       for (let i = 0; i < this.count; i++) {
         const p = points[i];
         const prev = points[mod(i - 1, this.count)];
@@ -145,6 +178,17 @@
         });
       }
       this._tmpInfo = null;
+    }
+
+    // Высота земляных трамплинов поверх плавного профиля высот.
+    bumpHeightAt(u) {
+      let h = 0;
+      for (const jump of JUMP_FEATURES) {
+        let d = mod(u - jump.u + 0.5, 1) - 0.5;
+        const meters = d * this.length;
+        h += jump.height * Math.exp(-0.5 * (meters / jump.sigma) * (meters / jump.sigma));
+      }
+      return h;
     }
 
     // Ближайшая точка осевой линии. hint резко ускоряет поиск во время движения.

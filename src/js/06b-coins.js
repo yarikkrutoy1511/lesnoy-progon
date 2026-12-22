@@ -87,21 +87,27 @@
       }
     }
 
-    // Группы стоят на безопасных дугах и взлётах, а несколько монет парят над жижей:
-    // азарт влететь в короткую топь на газу и собрать всё по пути.
+    // 97 монет на 2,9 км: дуги на подъёмах, змейки в связках, монеты над жижей
+    // и на трамплинах. Часть групп требует сознательно выбрать траекторию.
     buildPlacements() {
       this.defs = [];
       this.rr = rng(70707);
       this.addLine(0.0145, 6, 0.0031, (t) => 1.45 * Math.sin(t * TAU));
-      this.addLine(0.060, 8, 0.0060, (t) => 1.85 * Math.cos(t * Math.PI * 2.5));
-      this.addLine(0.216, 4, 0.0054, (t) => 1.15 * Math.sin(t * Math.PI));
-      this.addLine(0.261, 5, 0.0070, (t) => 0.85 * Math.sin(t * TAU));
-      this.addLine(0.366, 7, 0.0060, (t) => 1.85 * Math.sin(t * TAU));
-      this.addLine(0.463, 7, 0.0060, (t) => 2.05 * Math.cos(t * Math.PI));
-      this.addLine(0.604, 6, 0.0060, (t) => 1.8 * Math.sin(t * Math.PI));
-      this.addLine(0.705, 5, 0.0072, (t) => 0.8 * Math.sin(t * TAU));
-      this.addLine(0.772, 7, 0.0064, (t) => 1.9 * Math.sin(t * TAU * 1.25));
-      this.addLine(0.914, 8, 0.0065, (t) => 1.55 * Math.sin(t * TAU));
+      this.addLine(0.056, 8, 0.0056, (t) => 1.7 * Math.cos(t * Math.PI * 2.5));
+      this.addLine(0.112, 7, 0.0058, (t) => 1.9 * Math.cos(t * Math.PI));
+      this.addLine(0.239, 4, 0.0046, (t) => 1.05 * Math.sin(t * Math.PI));
+      this.addLine(0.272, 5, 0.0047, (t) => 0.8 * Math.sin(t * TAU));
+      this.addLine(0.326, 8, 0.0054, (t) => 1.8 * Math.sin(t * TAU));
+      this.addLine(0.405, 6, 0.0056, (t) => 1.9 * Math.cos(t * Math.PI));
+      this.addLine(0.481, 9, 0.0062, (t) => 1.65 * Math.sin(t * TAU * 0.75));
+      this.addLine(0.582, 6, 0.0056, (t) => 1.5 * Math.sin(t * Math.PI));
+      this.addLine(0.677, 4, 0.0046, (t) => 1.05 * Math.sin(t * Math.PI));
+      this.addLine(0.710, 5, 0.0048, (t) => 0.82 * Math.sin(t * TAU));
+      this.addLine(0.756, 6, 0.0051, (t) => 1.65 * Math.sin(t * Math.PI * 1.25));
+      this.addLine(0.789, 4, 0.0040, (t) => 0.72 * Math.sin(t * TAU));
+      this.addLine(0.816, 6, 0.0055, (t) => 1.85 * Math.cos(t * Math.PI));
+      this.addLine(0.864, 5, 0.0053, (t) => 1.5 * Math.sin(t * Math.PI));
+      this.addLine(0.936, 8, 0.0061, (t) => 1.55 * Math.sin(t * TAU));
     }
 
     reset() {

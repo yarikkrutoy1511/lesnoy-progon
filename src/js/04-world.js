@@ -9,7 +9,9 @@
   const C = (hex) => new THREE.Color(hex);
   const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 
-  const WORLD_SIZE = 1060;
+  const WORLD_SIZE = 1500;
+  const FOREST_RADIUS = 682;
+  const DRIVE_BOUND = 712;
 
   function shadow(mesh, cast = true, receive = true) {
     mesh.castShadow = cast;
@@ -24,6 +26,8 @@
       this.renderer = renderer;
       this.sunDir = V3(-0.46, 0.33, 0.82).normalize();
       this.fogColor = C('#b7bba9');
+      this.driveBound = DRIVE_BOUND;
+      this.forestRadius = FOREST_RADIUS;
       this.colliders = [];
       this.colliderGrid = new Map();
       this._colliderStamp = 0;
@@ -36,7 +40,7 @@
         mud: LP.Textures.mudTexture(),
         ground: LP.Textures.groundTexture(),
       };
-      scene.fog = new THREE.FogExp2(this.fogColor.getHex(), 0.0052);
+      scene.fog = new THREE.FogExp2(this.fogColor.getHex(), 0.0049);
       scene.background = this.fogColor.clone();
       this.buildSky();
       this.buildLights();
@@ -151,7 +155,7 @@
 
     // ───────────────────────────── Рельеф ─────────────────────────────
     buildTerrain() {
-      const seg = 268;
+      const seg = 300;
       const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, seg, seg);
       geo.rotateX(-Math.PI / 2);
       const pos = geo.getAttribute('position');
@@ -197,7 +201,7 @@
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geo.computeVertexNormals();
       geo.computeBoundingSphere();
-      this.tex.ground.repeat.set(96, 96);
+      this.tex.ground.repeat.set(136, 136);
       const mat = new THREE.MeshStandardMaterial({
         map: this.tex.ground,
         vertexColors: true,
@@ -344,7 +348,8 @@
       ];
       const buckets = [[], [], []];
       for (const zone of track.mudZones) {
-        const count = Math.round((zone.end - zone.start) * (zone.bog ? 185 : 100));
+        const zoneMeters = (zone.end - zone.start) * track.length;
+        const count = Math.max(3, Math.round(zoneMeters / (zone.bog ? 9.7 : 11.2)));
         for (let n = 0; n < count; n++) {
           const u = lerp(zone.start + 0.008, zone.end - 0.008, r());
           const f = track.frameAtProgress(u);
@@ -418,7 +423,7 @@
       group.add(beam2);
 
       const bannerMat = new THREE.MeshStandardMaterial({
-        map: makeBannerTexture(), roughness: 0.78, metalness: 0.0, side: THREE.DoubleSide,
+        map: makeBannerTexture(Math.round(track.length)), roughness: 0.78, metalness: 0.0, side: THREE.DoubleSide,
         emissive: C('#3b1a0c'), emissiveIntensity: 0.28,
       });
       const banner = new THREE.Mesh(new THREE.PlaneGeometry(9.45, 1.4), bannerMat);
@@ -442,7 +447,8 @@
       this.scene.add(group);
 
       // Километровые столбы с указанием пройденного расстояния.
-      const marks = [250, 500, 750, 1000, 1250, 1500, 1750];
+      const marks = [];
+      for (let meters = 250; meters < track.length - 90; meters += 250) marks.push(meters);
       marks.forEach((meters, idx) => {
         const u = meters / track.length;
         const fr = track.frameAtProgress(u);
@@ -469,7 +475,7 @@
       for (const p of peaks) {
         if (chosen.some((q) => Math.abs(q.u - p.u) < 0.035 || Math.abs(q.u - p.u) > 0.965)) continue;
         chosen.push(p);
-        if (chosen.length >= 10) break;
+        if (chosen.length >= 12) break;
       }
       for (const p of chosen) {
         const dir = p.c > 0 ? 1 : -1;
@@ -509,7 +515,7 @@
     buildForest() {
       const track = this.track;
       const r = rng(20261207);
-      const quotas = { spruce: 1480, pine: 1040, birch: 580 };
+      const quotas = { spruce: 2400, pine: 1700, birch: 880 };
       const buckets = { spruce: [], pine: [], birch: [] };
       const cell = 3.05;
       const occupied = new Map();
@@ -521,7 +527,7 @@
       while (total < target && tries < 160000) {
         tries++;
         const angle = r() * TAU;
-        const radius = Math.sqrt(r()) * 463;
+        const radius = Math.sqrt(r()) * FOREST_RADIUS;
         const x = Math.cos(angle) * radius;
         const z = Math.sin(angle) * radius;
         const info = track.nearest(x, z);
@@ -638,7 +644,7 @@
       });
       const placements = [];
       // Густые пучки травы по кромке трассы.
-      for (let i = 0; i < 2700; i++) {
+      for (let i = 0; i < 4200; i++) {
         const u = r();
         const f = track.frameAtProgress(u);
         const zone = track.zoneAtU(u);
@@ -654,7 +660,8 @@
       }
       // Высокий рогоз и осока на болотных окраинах.
       for (const zone of track.mudZones) {
-        const count = Math.round((zone.end - zone.start) * (zone.bog ? 1500 : 650));
+        const zoneMeters = (zone.end - zone.start) * track.length;
+        const count = Math.round(zoneMeters * (zone.bog ? 0.82 : 0.52));
         for (let i = 0; i < count; i++) {
           const u = lerp(zone.start, zone.end, r());
           const f = track.frameAtProgress(u);
@@ -691,12 +698,12 @@
 
       // Молодые ёлочки-подросток оживляют подлесок.
       if (this.spruceFoliageGeo) {
-        const saplingCount = 460;
+        const saplingCount = 680;
         const sap = new THREE.InstancedMesh(this.spruceFoliageGeo, this.spruceMaterial, saplingCount);
         for (let i = 0; i < saplingCount; i++) {
           let placed = false;
           for (let attempt = 0; attempt < 8 && !placed; attempt++) {
-            const angle = r() * TAU, rad = Math.sqrt(r()) * 452;
+            const angle = r() * TAU, rad = Math.sqrt(r()) * (FOREST_RADIUS - 18);
             const x = Math.cos(angle) * rad, z = Math.sin(angle) * rad;
             const info = track.nearest(x, z);
             if (Math.abs(info.lat) < 6.8) continue;
@@ -724,16 +731,16 @@
       const rockGeo = makeRockGeometry();
       const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0, flatShading: true });
       const rocks = [];
-      for (let i = 0; i < 190; i++) {
+      for (let i = 0; i < 270; i++) {
         let x, z, info, ok = false;
         for (let k = 0; k < 8 && !ok; k++) {
           if (i < 105) {
             const f = track.frameAtProgress(r());
             const side = r() < 0.5 ? -1 : 1;
-            const lat = side * (track.halfWidth + 1.55 + r() * (i < 50 ? 2.6 : 18));
+            const lat = side * (track.halfWidth + 1.55 + r() * (i < 70 ? 2.6 : 18));
             x = f.x + f.rx * lat; z = f.z + f.rz * lat;
           } else {
-            const a = r() * TAU, rad = 50 + r() * 390;
+            const a = r() * TAU, rad = 60 + r() * 540;
             x = Math.cos(a) * rad; z = Math.sin(a) * rad;
           }
           info = track.nearest(x, z);
@@ -780,7 +787,8 @@
         this.mistMaterials.push(mat);
       }
       for (const zone of track.mudZones) {
-        const count = zone.bog ? 18 : 7;
+        const zoneMeters = (zone.end - zone.start) * track.length;
+        const count = Math.max(3, Math.round(zoneMeters / (zone.bog ? 9.6 : 10.5)));
         for (let i = 0; i < count; i++) {
           const u = lerp(zone.start - 0.006, zone.end + 0.006, r());
           const f = track.frameAtProgress(u);
@@ -928,10 +936,10 @@
     const parts = [];
     const lobes = [
       [1, 0.0, 13.1, 0.2, 2.05, 1.25, 2.0, '#2b4a33'],
-      [1, 2.05, 14.3, 0.4, 2.25, 1.42, 2.1, '#365837'],
-      [1, -2.05, 14.15, -0.2, 2.3, 1.45, 2.15, '#345536'],
-      [1, 0.55, 14.0, 1.85, 2.12, 1.3, 2.08, '#3d603b'],
-      [1, -0.55, 14.25, -1.85, 2.05, 1.32, 1.95, '#355738'],
+      [0, 2.05, 14.3, 0.4, 2.25, 1.42, 2.1, '#365837'],
+      [0, -2.05, 14.15, -0.2, 2.3, 1.45, 2.15, '#345536'],
+      [0, 0.55, 14.0, 1.85, 2.12, 1.3, 2.08, '#3d603b'],
+      [0, -0.55, 14.25, -1.85, 2.05, 1.32, 1.95, '#355738'],
       [1, 0.1, 15.95, 0.05, 2.72, 1.62, 2.62, '#466741'],
       [1, 1.45, 16.1, 0.45, 1.72, 1.35, 1.66, '#527346'],
       [1, -1.22, 16.0, -0.35, 1.8, 1.36, 1.72, '#496b40'],
@@ -1018,7 +1026,7 @@
   }
 
   // ───────────────────────────── Таблички и баннер ─────────────────────────────
-  function makeBannerTexture() {
+  function makeBannerTexture(lengthMeters) {
     const c = document.createElement('canvas'); c.width = 1536; c.height = 256;
     const x = c.getContext('2d');
     const g = x.createLinearGradient(0, 0, 0, 256);
@@ -1052,7 +1060,7 @@
     x.font = '700 25px "Manrope", Arial, sans-serif'; x.fillStyle = '#ffe1b1';
     x.fillText('Б А Г Г И - Р А Л Л И   ·   С Е В Е Р Н Ы Й   Т Р А К Т', 775, 51);
     x.font = '700 21px "Manrope", Arial, sans-serif'; x.fillStyle = '#2a140d';
-    x.fillText('СТАРТ  /  ФИНИШ    ·    1 824 МЕТРА    ·    ТРИ ГРЯЗНЫХ УЧАСТКА', 775, 211);
+    x.fillText(`СТАРТ  /  ФИНИШ    ·    ДЛИНА КРУГА ${String(lengthMeters).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} М    ·    ТРИ ГРЯЗНЫХ УЧАСТКА`, 775, 211);
     return makeCanvasTexture(c, { repeat: false, aniso: 12 });
   }
 

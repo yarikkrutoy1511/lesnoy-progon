@@ -691,6 +691,7 @@
         if (w.front) w.pivot.rotation.y = st.steerAngle || 0;
         const omega = st.wheelOmega ? st.wheelOmega[i] : 0;
         w.spin.rotation.x -= omega * dt;
+        w.pivot.position.y = this.wheelRadius + (st.wheelTravel ? st.wheelTravel[i] : 0);
       }
       // Клевки и крены неподрессоренной массы.
       const targetPitch = clamp(-(st.longAccel || 0) * 0.0075, -0.075, 0.085);

@@ -25,6 +25,20 @@
       this._F = new THREE.Vector3();
       this._R = new THREE.Vector3();
       this._U = new THREE.Vector3();
+      this._groundQuat = new THREE.Quaternion();
+      this._airBaseQuat = new THREE.Quaternion();
+      this._flightQ = new THREE.Quaternion();
+      this._flightE = new THREE.Euler();
+      this.vy = 0;
+      this.groundY = 0;
+      this.prevGroundY = 0;
+      this.airborne = false;
+      this.airTime = 0;
+      this.airTimeMax = 0;
+      this.landings = 0;
+      this.lastLanding = 0;
+      this.wheelTravel = [0, 0, 0, 0];
+      this.wheelTravelVel = [0, 0, 0, 0];
       this.gear = 1;
       this.rpm = this.idleRpm;
       this.boost = 0;
@@ -45,6 +59,9 @@
       this.boostHeld = false;
       this.longAccel = 0;
       this.latAccel = 0;
+      this.airTimeMax = 0;
+      this.landings = 0;
+      this.lastLanding = 0;
       this.jolt = 0;
       this.mudCoating = 0;
       this.totalProgress = 0;
@@ -88,21 +105,24 @@
       this.yaw = Math.atan2(f.tx, f.tz);
       this.vx = 0; this.vz = 0; this.vf = 0; this.vl = 0;
       this.yawRate = 0;
-      this.yawRate = 0;
       this.steerAngle = 0;
       this.gear = 1;
       this.wheelOmega = [0, 0, 0, 0];
       this.surface = 'dirt'; this.mud = 0; this.slip = 0; this.wheelSlip = 0;
       this.throttle = 0; this.braking = 0; this.handbrake = false; this.boostHeld = false;
+      this.vy = 0; this.airborne = false; this.airTime = 0;
+      this.wheelTravel = [0, 0, 0, 0];
+      this.wheelTravelVel = [0, 0, 0, 0];
       this.prevU = f.u;
       this.u = f.u;
       this.region = this.track.regionAt(f.u);
-      this.updatePose();
+      this.updatePose(0, true);
     }
 
     step(dt, input) {
       dt = Math.min(dt, 1 / 45);
       const T = this.track;
+      const wasAirborne = this.airborne;
       const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
       const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
       let vf = this.vx * fx + this.vz * fz;
@@ -126,7 +146,7 @@
 
       const throttle = clamp(input.throttle || 0, 0, 1);
       const brake = clamp(input.brake || 0, 0, 1);
-      const handbrake = !!input.handbrake;
+      const handbrake = !wasAirborne && !!input.handbrake;
       const wantBoost = !!input.boost && throttle > 0.08 && this.rpm > 1250;
       this.boostHeld = !!input.boost;
       this.boost = damp(this.boost, wantBoost ? 1 : 0, wantBoost ? 5.2 : 3.1, dt);
@@ -150,7 +170,7 @@
 
       let driveAccel = 0;
       let wheelSlip = 0;
-      if (throttle > 0.01) {
+      if (!wasAirborne && throttle > 0.01) {
         if (vf < -0.6) {
           driveAccel = 13.5 * throttle; // сначала гасим движение назад
           vf += driveAccel * dt;
@@ -164,7 +184,7 @@
 
       // Рабочий тормоз и задний ход.
       let braking = 0;
-      if (brake > 0.01) {
+      if (!wasAirborne && brake > 0.01) {
         if (vf > 0.5) {
           const bd = 17.5 * brake;
           vf = Math.max(0, vf - bd * dt);
@@ -186,19 +206,24 @@
       // Сопротивление среде и уклон.
       const av = Math.abs(vf);
       let decel = 0;
-      if (type === 'mud') {
-        decel += 0.05 * av + mud * (1.65 + 0.225 * av);
-      } else if (type === 'forest') {
-        decel += 0.28 * av + 0.0045 * vf * vf;
-      } else if (type === 'shoulder') {
-        decel += 0.18 * av + 0.0036 * vf * vf;
+      if (wasAirborne) {
+        // В полёте шины не касаются грунта: только небольшое аэродинамическое сопротивление.
+        decel += 0.0012 * vf * vf;
       } else {
-        decel += 0.13 * av + 0.0028 * vf * vf;
-      }
-      if (throttle < 0.06 && av > 0.2) decel += (0.72 + (this.rpm / 7200) * 0.68) * (1 - mud * 0.62);
-      if (braking < 0.02 && throttle < 0.05 && av < 0.38) {
-        // Стояночный эффект: на уклоне багги не скатывается само по себе.
-        vf *= Math.exp(-11 * dt);
+        if (type === 'mud') {
+          decel += 0.05 * av + mud * (1.65 + 0.225 * av);
+        } else if (type === 'forest') {
+          decel += 0.28 * av + 0.0045 * vf * vf;
+        } else if (type === 'shoulder') {
+          decel += 0.18 * av + 0.0036 * vf * vf;
+        } else {
+          decel += 0.13 * av + 0.0028 * vf * vf;
+        }
+        if (throttle < 0.06 && av > 0.2) decel += (0.72 + (this.rpm / 7200) * 0.68) * (1 - mud * 0.62);
+        if (braking < 0.02 && throttle < 0.05 && av < 0.38) {
+          // Стояночный эффект: на уклоне багги не скатывается само по себе.
+          vf *= Math.exp(-11 * dt);
+        }
       }
       if (av > 0.0001) {
         const dv = Math.min(av, decel * dt);
@@ -206,7 +231,7 @@
       }
       const slopeFront = (T.heightAt(this.x + fx * 0.95, this.z + fz * 0.95, this.hint) -
         T.heightAt(this.x - fx * 0.95, this.z - fz * 0.95, this.hint)) / 1.9;
-      if (speedAbs > 0.2 || throttle > 0.03 || Math.abs(slopeFront) > 0.025 || brake > 0.05) {
+      if (!wasAirborne && (speedAbs > 0.2 || throttle > 0.03 || Math.abs(slopeFront) > 0.025 || brake > 0.05)) {
         vf -= 9.81 * (slopeFront / Math.sqrt(1 + slopeFront * slopeFront)) * dt;
       }
 
@@ -214,16 +239,18 @@
       let targetYawRate = (vf * Math.tan(this.steerAngle)) / this.wheelBase;
       const steerGrip = type === 'mud' ? 0.8 : type === 'forest' ? 0.87 : 1.0;
       targetYawRate *= steerGrip * (handbrake ? 1.24 : 1);
+      if (wasAirborne) targetYawRate *= 0.1;
       // Боковое сцепление ограничивает скорость вращения: на высокой скорости багги
       // не «телепортируется» поперёк трассы, а на ручнике охотно идёт в занос.
       const aLatMax = type === 'mud' ? lerp(5.8, 3.7, mud) : type === 'forest' ? 5.2 : type === 'shoulder' ? 6.1 : 6.5;
       const yawCap = (aLatMax * (handbrake ? 2.08 : 1) * (1 + 0.06 * this.boost)) / Math.max(Math.abs(vf), 0.8);
       targetYawRate = clamp(targetYawRate, -yawCap, yawCap);
-      const yawResponse = handbrake ? 7.2 : type === 'mud' ? 5.0 : 8.2;
+      const yawResponse = wasAirborne ? 2.1 : handbrake ? 7.2 : type === 'mud' ? 5.0 : 8.2;
       this.yawRate = damp(this.yawRate, targetYawRate, yawResponse, dt);
       let grip = type === 'mud' ? lerp(4.6, 2.3, mud) : type === 'forest' ? 4.55 : type === 'shoulder' ? 5.15 : 5.95;
       if (throttle > 0.5) grip *= 1 - 0.11 * wheelSlip;
       if (handbrake) grip = lerp(grip, 1.08, 0.88);
+      if (wasAirborne) grip = 0.22;
       vl *= Math.exp(-grip * dt);
       if (handbrake && throttle > 0.3) vl -= Math.sign(this.yawRate || 1) * Math.min(0.22, av * 0.04) * dt;
 
@@ -271,10 +298,11 @@
       }
       // Невидимая граница леса.
       const radial = Math.hypot(this.x, this.z);
-      if (radial > 505) {
+      const boundRadius = this.world && this.world.driveBound ? this.world.driveBound : 712;
+      if (radial > boundRadius) {
         const nx = -this.x / radial, nz = -this.z / radial;
-        this.x += nx * (radial - 505);
-        this.z += nz * (radial - 505);
+        this.x += nx * (radial - boundRadius);
+        this.z += nz * (radial - boundRadius);
         const vn = this.vx * nx + this.vz * nz;
         if (vn < 0) { this.vx -= nx * vn * 1.25; this.vz -= nz * vn * 1.25; this.yawRate *= 0.6; }
       }
@@ -318,7 +346,8 @@
       let baseRpm = this.idleRpm + (speedKmh / top) * (this.redline - this.idleRpm);
       let targetRpm = Math.max(this.idleRpm, Math.min(this.maxRpm, baseRpm));
       if (throttle > 0.02) {
-        const freeTarget = this.idleRpm + throttle * (this.redline - this.idleRpm) * (0.35 + 0.61 * wheelSlip) + this.boost * 175;
+        const freeFactor = wasAirborne ? 0.45 + 0.14 * this.boost : 0.35 + 0.61 * wheelSlip;
+        const freeTarget = this.idleRpm + throttle * (this.redline - this.idleRpm) * freeFactor + this.boost * 175;
         targetRpm = Math.max(targetRpm, Math.min(this.maxRpm, freeTarget));
       } else {
         targetRpm = Math.max(this.idleRpm, baseRpm * 0.92);
@@ -327,33 +356,37 @@
 
       // Визуальная скорость вращения колёс.
       const rollOmega = vfNow / this.wheelRadius;
-      const spinExtra = throttle > 0.02
-        ? wheelSlip * (type === 'mud' ? 39 : 15) * (0.55 + 0.45 * throttle) + this.boost * 3.1 * throttle + (handbrake ? 5 * throttle : 0)
-        : 0;
+      const spinExtra = wasAirborne
+        ? throttle * (14 + this.boost * 5.5)
+        : throttle > 0.02
+          ? wheelSlip * (type === 'mud' ? 39 : 15) * (0.55 + 0.45 * throttle) + this.boost * 3.1 * throttle + (handbrake ? 5 * throttle : 0)
+          : 0;
       const rearLocked = handbrake;
       this.wheelOmega[0] = rollOmega + spinExtra * 0.78;
       this.wheelOmega[1] = rollOmega + spinExtra * 0.78;
       this.wheelOmega[2] = rearLocked ? 0 : rollOmega + spinExtra;
       this.wheelOmega[3] = rearLocked ? 0 : rollOmega + spinExtra;
 
-      this.slip = clamp(Math.max(wheelSlip * throttle, handbrake && speed > 2 ? 0.58 : 0, this.boostActive ? wheelSlip * 0.2 : 0), 0, 1);
+      this.slip = wasAirborne ? 0 : clamp(Math.max(wheelSlip * throttle, handbrake && speed > 2 ? 0.58 : 0, this.boostActive ? wheelSlip * 0.2 : 0), 0, 1);
       this.longAccel = clamp((vfNow - prevVf) / Math.max(dt, 0.001), -24, 18);
       this.latAccel = clamp(this.yawRate * vfNow, -24, 24);
       this.jolt *= Math.exp(-6.4 * dt);
       this.maxSpeed = Math.max(this.maxSpeed, speed * 3.6);
-      this.timeInMud += dt * mud;
-      if (mud > 0.12) this.mudCoating = clamp(this.mudCoating + dt * mud * (0.035 + 0.08 * wheelSlip * throttle), 0, 0.72);
-      else if (speed > 5) this.mudCoating = Math.max(0, this.mudCoating - dt * 0.0015);
+      if (!wasAirborne) {
+        this.timeInMud += dt * mud;
+        if (mud > 0.12) this.mudCoating = clamp(this.mudCoating + dt * mud * (0.035 + 0.08 * wheelSlip * throttle), 0, 0.72);
+        else if (speed > 5) this.mudCoating = Math.max(0, this.mudCoating - dt * 0.0015);
+      }
 
-      if (prevMud < 0.16 && mud > 0.42 && speed > 3) {
+      if (!wasAirborne && prevMud < 0.16 && mud > 0.42 && speed > 3) {
         this.events.push({ type: 'splash', strength: clamp(speed / 17, 0.3, 1.1) });
       }
-      this.updatePose();
+      this.updatePose(dt);
       return this;
     }
 
-    // Ориентация по четырём точкам контакта и выборка высоты.
-    updatePose() {
+    // Ориентация по четырём точкам контакта, вертикальная баллистика и подвеска колёс.
+    updatePose(dt = 0, snap = false) {
       const T = this.track;
       const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
       const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
@@ -362,22 +395,97 @@
       const hFR = T.heightAt(this.x + rx * hw + fx * fb, this.z + rz * hw + fz * fb, this.hint);
       const hRL = T.heightAt(this.x - rx * hw + fx * rb, this.z - rz * hw + fz * rb, this.hint);
       const hRR = T.heightAt(this.x + rx * hw + fx * rb, this.z + rz * hw + fz * rb, this.hint);
-      this.y = (hFL + hFR + hRL + hRR) * 0.25;
+      const groundY = (hFL + hFR + hRL + hRR) * 0.25;
+      this.groundY = groundY;
       const pitchSlope = ((hFL + hFR) * 0.5 - (hRL + hRR) * 0.5) / this.wheelBase;
       const rollSlope = ((hFR + hRR) * 0.5 - (hFL + hRL) * 0.5) / (2 * hw);
       this.pitchSlope = pitchSlope;
       this.rollSlope = rollSlope;
-      // Ограничиваем видимый крен на обрывах: багги не должен вставать на дыбы,
-      // даже если игрок заехал на почти вертикальный берег лесного ручья.
       const visPitch = clamp(pitchSlope, -0.54, 0.54);
       const visRoll = clamp(rollSlope, -0.5, 0.5);
       this._F.set(fx + 0, visPitch, fz).normalize();
       this._R.set(rx, visRoll, rz).normalize();
       this._U.crossVectors(this._F, this._R).normalize();
-      // Ортонормируем базис.
       this._R.crossVectors(this._U, this._F).normalize();
       this._mat.makeBasis(this._R, this._U, this._F);
-      this.quat.setFromRotationMatrix(this._mat);
+      this._groundQuat.setFromRotationMatrix(this._mat);
+
+      if (snap) {
+        this.y = groundY;
+        this.groundY = groundY;
+        this.prevGroundY = groundY;
+        this.vy = 0;
+        this.airborne = false;
+        this.airTime = 0;
+        this.quat.copy(this._groundQuat);
+        for (let i = 0; i < 4; i++) { this.wheelTravel[i] = 0; this.wheelTravelVel[i] = 0; }
+      } else {
+        const G = 9.81;
+        if (this.airborne) {
+          // Свободный полёт: горизонтальная скорость сохраняется, вертикальная меняется от гравитации.
+          this.vy -= G * dt;
+          this.y += this.vy * dt;
+          this.airTime += dt;
+          this.airTimeMax = Math.max(this.airTimeMax, this.airTime);
+          const follow = (groundY - this.prevGroundY) / Math.max(dt, 1e-4);
+          if (this.y <= groundY) {
+            // Приземление: гасим вертикальную скорость, сжимаем подвеску и толкаем камеру.
+            const landingSpeed = Math.max(0, follow - this.vy);
+            this.y = groundY;
+            this.vy = clamp(follow, -7, 7);
+            this.airborne = false;
+            this.quat.copy(this._groundQuat);
+            this.landings++;
+            this.lastLanding = landingSpeed;
+            const strength = clamp(landingSpeed / 9, 0.12, 1.25);
+            const flightTime = this.airTime;
+            if (landingSpeed > 0.7 || flightTime > 0.08) {
+              this.jolt = Math.max(this.jolt, strength);
+            }
+            for (let i = 0; i < 4; i++) {
+              this.wheelTravel[i] = -0.048 * strength;
+              this.wheelTravelVel[i] = 0.09 * strength;
+            }
+            if (landingSpeed > 0.7 || flightTime > 0.08) {
+              this.events.push({ type: 'landing', strength, airTime: flightTime, surface: this.surface });
+            }
+            this.airTime = 0;
+          } else {
+            // В воздухе багги слегка задирает нос на подъёме и опускает на снижении.
+            const flightPitch = clamp(-this.vy * 0.032, -0.16, 0.16);
+            this._flightE.set(flightPitch, 0, 0);
+            this._flightQ.setFromEuler(this._flightE);
+            this.quat.copy(this._airBaseQuat).multiply(this._flightQ);
+          }
+        } else {
+          // На земле проверяем баллистический прогноз: если полотно уходит вниз быстрее,
+          // чем позволяет гравитация, багги отрывается от грунта (гребешки трамплинов).
+          this.vy -= G * dt;
+          this.y += this.vy * dt;
+          if (this.y <= groundY + 0.0005) {
+            const follow = (groundY - this.prevGroundY) / Math.max(dt, 1e-4);
+            this.y = groundY;
+            this.vy = clamp(follow, -14, 14);
+            this.quat.copy(this._groundQuat);
+          } else {
+            this.airborne = true;
+            this.airTime = 0;
+            this._airBaseQuat.copy(this._groundQuat);
+            const flightPitch = clamp(-this.vy * 0.032, -0.16, 0.16);
+            this._flightE.set(flightPitch, 0, 0);
+            this._flightQ.setFromEuler(this._flightE);
+            this.quat.copy(this._airBaseQuat).multiply(this._flightQ);
+          }
+        }
+        // Независимый ход каждого колеса: в полёте колёса вывешиваются, после посадки пружинят.
+        for (let i = 0; i < 4; i++) {
+          const target = this.airborne ? -0.105 : 0;
+          this.wheelTravelVel[i] += (-(this.wheelTravel[i] - target) * 185 - this.wheelTravelVel[i] * 13.5) * dt;
+          this.wheelTravel[i] += this.wheelTravelVel[i] * dt;
+          this.wheelTravel[i] = clamp(this.wheelTravel[i], -0.145, 0.07);
+        }
+      }
+      this.prevGroundY = groundY;
       this.speed = Math.hypot(this.vx, this.vz);
     }
 
@@ -385,7 +493,7 @@
     autopilot() {
       const T = this.track;
       const speed = Math.abs(this.vf);
-      const lookU = mod(this.u + (6.5 + speed * 0.9) / T.length, 1);
+      const lookU = mod(this.u + (6.2 + speed * 0.62) / T.length, 1);
       const tf = T.frameAtProgress(lookU);
       const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
       const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
@@ -393,15 +501,19 @@
       const lateral = dx * rx + dz * rz;
       const forward = dx * fx + dz * fz;
       const angle = Math.atan2(lateral, Math.max(0.1, forward));
-      let steer = clamp(angle * 1.95, -1, 1);
+      let steer = clamp(angle * 2.15, -1, 1);
       // Подруливаем к центру просеки, чтобы не цеплять обочины.
       const offset = T.nearest(this.x, this.z, this.hint).lat;
       steer -= clamp(offset * 0.05, -0.4, 0.4);
-      const c1 = Math.abs(T.curvatureAtProgress(mod(this.u + (8 + speed * 0.45) / T.length, 1)));
-      const c2 = Math.abs(T.curvatureAtProgress(mod(this.u + (20 + speed * 0.7) / T.length, 1)));
-      const curvature = Math.max(c1, c2 * 0.85);
-      let desired = Math.min(34, Math.sqrt(6.0 / Math.max(curvature, 0.00018)));
-      if (this.surface === 'mud') desired = 15 + 4 * this.mud;
+      const c1 = Math.abs(T.curvatureAtProgress(mod(this.u + (9 + speed * 0.5) / T.length, 1)));
+      const c2 = Math.abs(T.curvatureAtProgress(mod(this.u + (23 + speed * 0.85) / T.length, 1)));
+      const c3 = Math.abs(T.curvatureAtProgress(mod(this.u + (42 + speed * 1.15) / T.length, 1)));
+      const curvature = Math.max(c1, c2 * 0.95, c3 * 0.82, 0.00016);
+      const lateralBudget = this.airborne ? 4.3 : 5.15;
+      let desired = Math.min(31, Math.sqrt(lateralBudget / curvature));
+      if (this.surface === 'mud') desired = Math.min(desired, 14.5 + 3 * this.mud);
+      else if (this.surface === 'forest') desired = Math.min(desired, 11.5);
+      else if (this.surface === 'shoulder') desired = Math.min(desired, 21);
       let throttle = 1, brake = 0;
       if (speed > desired + 1.6) {
         throttle = 0.08;

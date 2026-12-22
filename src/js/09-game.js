@@ -519,6 +519,10 @@
       } else if (ev.type === 'splash') {
         if (audio) audio.triggerSplash(ev.strength);
         emitSplash(ev.strength);
+      } else if (ev.type === 'landing') {
+        if (audio) audio.triggerThud(ev.strength * 0.75);
+        emitLandingBurst(ev.strength, ev.surface);
+        if (ev.airTime > 0.24) showToast(`ПОЛЁТ · ${ev.airTime.toFixed(2)} С`);
       }
     }
     physics.events.length = 0;
@@ -549,7 +553,7 @@
     dom.recordBadge.hidden = !app.newRecord;
     setText(dom.resultSpeed, String(Math.round(physics.maxSpeed)));
     setText(dom.resultMud, (physics.timeInMud).toFixed(1).replace('.', ','));
-    setText(dom.resultCoins, `${coins ? coins.collected : 0} / ${coins ? coins.total : 63}`);
+    setText(dom.resultCoins, `${coins ? coins.collected : 0} / ${coins ? coins.total : 97}`);
     setText(dom.resultDistance, fmtInt(Math.min(physics.distance, track.length)));
     const quotes = app.newRecord
       ? ['Лес аплодирует ветвями. Новый рекорд тракта!', 'Чистое время! Багги в грязи, а секундомер в восторге.', 'Вот это заезд. Топь ещё долго будет отплёвываться торфом.']
@@ -632,16 +636,19 @@
     const names = { dirt: 'ГРУНТОВКА', mud: 'БОЛОТО', shoulder: 'ОБОЧИНА', forest: 'ЛЕСНАЯ ПОДСТИЛКА' };
     let grip = p.surface === 'mud' ? 24 + (1 - p.mud) * 20 : p.surface === 'forest' ? 55 : p.surface === 'shoulder' ? 70 : 86;
     if (p.surface === 'mud') grip -= p.slip * 8;
-    setText(dom.surfaceName, names[p.surface] || 'ГРУНТОВКА');
-    setText(dom.surfaceChip, p.surface === 'mud' ? 'ЖИЖА' : p.surface === 'forest' ? 'ЛЕС' : p.surface === 'shoulder' ? 'ОБОЧИНА' : '4×4');
+    if (p.airborne) grip = 0;
+    setText(dom.surfaceName, p.airborne ? 'В ПОЛЁТЕ' : (names[p.surface] || 'ГРУНТОВКА'));
+    setText(dom.surfaceChip, p.airborne ? 'ВОЗДУХ' : p.surface === 'mud' ? 'ЖИЖА' : p.surface === 'forest' ? 'ЛЕС' : p.surface === 'shoulder' ? 'ОБОЧИНА' : '4×4');
     setText(dom.gripValue, Math.round(clamp(grip, 8, 96)) + '%');
     setText(dom.slipValue, Math.round(clamp01(p.slip) * 100) + '%');
     setStyle(dom.gripFill, 'width', clamp(grip, 8, 96).toFixed(0) + '%');
     setStyle(dom.slipFill, 'width', (clamp01(p.slip) * 100).toFixed(0) + '%');
-    dom.telemetry.classList.toggle('is-mud', p.mud > 0.16);
+    dom.telemetry.classList.toggle('is-mud', p.mud > 0.16 && !p.airborne);
     dom.telemetry.classList.toggle('is-slipping', p.slip > 0.33);
     let hint;
-    if (p.surface === 'mud') {
+    if (p.airborne) {
+      hint = 'Колёса вывешены — встречай приземление рулём!';
+    } else if (p.surface === 'mud') {
       if (p.region && p.region.label === 'ГРЯЗЕВОЙ ВЗВОЗ') hint = 'Скользкий подъём: турбоподдув и побольше оборотов!';
       else if (p.mud > 0.82) hint = 'Топь буксует под колёсами — держи газ и обороты!';
       else hint = 'Вязкая жижа: не бросай газ, работай рулём.';
@@ -662,12 +669,9 @@
     app.currentRegion = region.label;
     const tags = {
       clearing: 'СТАРТ · СЕВЕРНЫЙ ТРАКТ', climb: 'ПОДЪЁМ', bog: 'БОЛОТО · ОПАСНЫЙ УЧАСТОК',
-      ridge: 'ВЕРШИНА · 418 М', descent: 'КРУТОЙ СПУСК', forest: 'ЛЕСНОЙ УЧАСТОК', finish: 'ФИНИШНЫЙ ОТРЕЗОК',
+      ridge: 'ВОЛНИСТЫЙ ГРЕБЕНЬ', descent: 'КРУТОЙ СПУСК', forest: 'ЛЕСНОЙ УЧАСТОК', finish: 'ФИНИШНЫЙ ОТРЕЗОК',
     };
-    let tag = tags[region.kind] || 'УЧАСТОК ТРАССЫ';
-    if (region.kind === 'climb' && region.mud) tag = 'ГРЯЗНЫЙ ПОДЪЁМ';
-    if (region.label === 'ХРЕБЕТ ВЕТРОВ') tag = 'ПОДЪЁМ НА ХРЕБЕТ';
-    if (region.label === 'ОБРАТНЫЙ ХОД') tag = 'ФИНИШНЫЙ ОТРЕЗОК';
+    const tag = region.tag || tags[region.kind] || 'УЧАСТОК ТРАССЫ';
     setText(dom.zoneTag, tag);
     setText(dom.zoneName, region.label);
     setText(dom.zoneHint, region.hint);
@@ -711,6 +715,29 @@
         gravity: -5.8, drag: 1.15, life: 0.34 + r() * 0.46,
         size0: 0.1 + r() * 0.095, size1: 0.022 + r() * 0.028, alpha: 0.9, ...col, fadeIn: 0.025,
       });
+    }
+  }
+
+  function emitLandingBurst(strength, surface) {
+    if (!effects) return;
+    if (surface === 'mud') { emitSplash(Math.min(1.15, strength + 0.2)); return; }
+    const r = Math.random;
+    const c1 = surface === 'forest' ? COL.dustForest : COL.dustRoad;
+    const c2 = surface === 'forest' ? COL.leafOrange : COL.dustDry;
+    for (const side of [-1, 1]) {
+      for (const front of [false, true]) {
+        const w = wheelWorld(side, front);
+        for (let i = 0; i < 3; i++) {
+          effects.spawn({
+            x: w.x + (r() - 0.5) * 0.32, y: w.y + 0.05 + r() * 0.08, z: w.z + (r() - 0.5) * 0.32,
+            vx: physics.vx * 0.2 + (r() - 0.5) * 1.7, vy: 0.3 + r() * 1.3 * strength,
+            vz: physics.vz * 0.2 + (r() - 0.5) * 1.7,
+            gravity: 0.12, drag: 2.0, life: 0.48 + r() * 0.55,
+            size0: 0.2 + r() * 0.14, size1: 0.85 + r() * 0.85 * strength,
+            alpha: 0.19 + r() * 0.11, ...(r() < 0.72 ? c1 : c2),
+          });
+        }
+      }
     }
   }
 
@@ -1045,6 +1072,7 @@
       `state ${app.state}   mode ${app.mode}${app.auto ? '  AUTOPILOT' : ''}`,
       `fps ${fpsSmooth.toFixed(0)}   speed ${(p.speed * 3.6).toFixed(1)} km/h   rpm ${p.rpm.toFixed(0)} g${p.gear}`,
       `surface ${p.surface}   mud ${p.mud.toFixed(2)}   slip ${p.slip.toFixed(2)}   coating ${p.mudCoating.toFixed(2)}`,
+      `air ${p.airborne ? 1 : 0}   vy ${p.vy.toFixed(2)}   airTime ${p.airTime.toFixed(2)}   airMax ${p.airTimeMax.toFixed(2)}   landings ${p.landings}   lastHit ${p.lastLanding.toFixed(2)}`,
       `u ${p.u.toFixed(4)}   progress ${p.totalProgress.toFixed(4)} / ${p.targetProgress.toFixed(4)}   laps ${p.lapsDone}`,
       `time ${app.elapsed.toFixed(2)}   best ${app.best ? app.best.toFixed(2) : '—'}   boost ${p.boost.toFixed(2)}`,
       `input thr ${(p.inputDebug && p.inputDebug.throttle || 0).toFixed(2)} brk ${(p.inputDebug && p.inputDebug.brake || 0).toFixed(2)} str ${(p.inputDebug && p.inputDebug.steer || 0).toFixed(2)} ang ${(p.inputDebug && p.inputDebug._angle || 0).toFixed(2)} lat ${(p.inputDebug && p.inputDebug._lateral || 0).toFixed(1)} off ${(p.inputDebug && p.inputDebug._offset || 0).toFixed(1)}`,

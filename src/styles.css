@@ -255,9 +255,9 @@ body.is-muted #soundToggle { color: rgba(246, 236, 213, 0.52); }
 .stage-timer__progress { position: relative; height: 3px; margin: 9px 1px 7px; border-radius: 3px; background: rgba(246, 236, 213, 0.16); }
 .stage-timer__progress > i { position: absolute; left: 0; top: 0; bottom: 0; z-index: 1; width: 0%; border-radius: inherit; background: linear-gradient(90deg, #ffd38d, #ff8a38); box-shadow: 0 0 12px rgba(255, 138, 56, 0.65); transition: width 0.1s linear; }
 .stage-timer__mud { position: absolute; top: -2px; height: 7px; z-index: 2; border-radius: 4px; background: rgba(125, 81, 49, 0.75); box-shadow: 0 0 0 1px rgba(10, 16, 12, 0.45); }
-.stage-timer__mud--1 { left: 25.2%; width: 4.2%; }
-.stage-timer__mud--2 { left: 70%; width: 4.4%; }
-.stage-timer__mud--3 { left: 85.4%; width: 2.4%; background: rgba(163, 105, 57, 0.78); }
+.stage-timer__mud--1 { left: 26.8%; width: 2.6%; }
+.stage-timer__mud--2 { left: 70.6%; width: 2.6%; }
+.stage-timer__mud--3 { left: 78.7%; width: 1.7%; background: rgba(163, 105, 57, 0.78); }
 .stage-timer__meta { display: flex; justify-content: space-between; padding: 0 1px; font: 500 8.5px/1 var(--mono); letter-spacing: 0.09em; color: rgba(246, 236, 213, 0.54); }
 
 .map-panel {
