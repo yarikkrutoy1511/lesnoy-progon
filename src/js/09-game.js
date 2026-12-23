@@ -9,8 +9,8 @@
   const AUTO = params.get('autopilot') === '1' || params.get('demo') === '1';
   const FIXED = 1 / 120;
   const QUALITY_PROFILES = {
-    high: { antialias: true, dprCap: 1.5, minScale: 0.72, shadows: true, shadowEvery: 2 },
-    medium: { antialias: true, dprCap: 1.18, minScale: 0.68, shadows: true, shadowEvery: 3 },
+    high: { antialias: true, dprCap: 1.75, minScale: 0.72, shadows: true, shadowEvery: 2 },
+    medium: { antialias: true, dprCap: 1.25, minScale: 0.68, shadows: true, shadowEvery: 3 },
     low: { antialias: false, dprCap: 1.0, minScale: 0.62, shadows: false, shadowEvery: 0 },
   };
   const BEST_KEY = 'lesnoy-progon-best-v1';
@@ -350,7 +350,11 @@
     const requested = (params.get('quality') || '').toLowerCase();
     if (QUALITY_PROFILES[requested]) return { tier: requested, forced: true };
     const uaMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || !!(navigator.userAgentData && navigator.userAgentData.mobile);
-    if (isCoarseDevice || uaMobile || params.get('touch') === '1') return { tier: 'low', forced: false };
+    const mobile = isCoarseDevice || uaMobile || params.get('touch') === '1';
+    // Сенсорные устройства больше не отправляются в «эконом» скопом: современные
+    // iPhone/Android стартуют с полной графикой (AA, тени, весь лес, все источники света).
+    // Если конкретный GPU не тянет 60 FPS, адаптация сама спустится на medium/low.
+    if (mobile) return { tier: 'high', forced: false };
     // На настольных ПК стартуем со среднего профиля: он уже лёгкий и с тенями,
     // а если конкретному GPU всё равно не хватает 60 FPS — автоматически перейдём на low.
     return { tier: 'medium', forced: false };
