@@ -387,6 +387,9 @@
     tier = QUALITY_PROFILES[tier] ? tier : 'high';
     const profile = QUALITY_PROFILES[tier];
     const p = app.perf;
+    // После стартовой настройки мобильный профиль заблокирован на аппаратном уровне
+    // самой логики: никакой путь в коде не имеет права его понизить.
+    if (p.mobile && !initial && !p.forced) return;
     const previousTier = p.tier;
     p.tier = tier; app.quality = tier;
     p.cap = profile.dprCap; p.minScale = profile.minScale; p.shadowEvery = profile.shadowEvery;
@@ -1273,6 +1276,13 @@
   // ───────────────────────────── Запуск ─────────────────────────────
   async function boot() {
     try {
+      // На опубликованном сайте сразу подхватываем свежую сборку, не дожидаясь
+      // десятиминутного HTTP-кэша GitHub Pages. Локальный предпросмотр не кэшируем.
+      try {
+        if ('serviceWorker' in navigator && location.protocol === 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+          navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+        }
+      } catch (e) {}
       loadSaved();
       setLoader(8, 'Раскладываем шрифты и краски…');
       try {
