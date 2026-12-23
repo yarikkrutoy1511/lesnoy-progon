@@ -8,6 +8,11 @@
   const DEBUG = params.has('debug');
   const AUTO = params.get('autopilot') === '1' || params.get('demo') === '1';
   const FIXED = 1 / 120;
+  const QUALITY_PROFILES = {
+    high: { antialias: true, dprCap: 1.5, minScale: 0.72, shadows: true, shadowEvery: 2 },
+    medium: { antialias: true, dprCap: 1.18, minScale: 0.68, shadows: true, shadowEvery: 3 },
+    low: { antialias: false, dprCap: 1.0, minScale: 0.62, shadows: false, shadowEvery: 0 },
+  };
   const BEST_KEY = 'lesnoy-progon-best-v1';
   const SOUND_KEY = 'lesnoy-progon-sound-v1';
   const pad2 = (n) => String(n).padStart(2, '0');
@@ -30,7 +35,7 @@
 
   let renderer, scene, camera, track, world, buggy, effects, audio, physics, coins;
   let gaugeCtx = null, mapTransform = null;
-  let lastTime = 0, accumulator = 0, fpsSmooth = 60, debugLast = 0;
+  let lastTime = 0, accumulator = 0, fpsSmooth = 60, debugLast = 0, isCoarseDevice = false;
   const keys = new Set();
   const touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, boost: false };
 
@@ -42,6 +47,8 @@
     best: null, lastLapAt: 0, newRecord: false, coinCombo: 0, lastCoinAt: -10,
     prefs: { muted: false, volume: 0.8, engine: 0.8, tyres: 0.8, ambient: 0.65 },
     domCache: {},
+    quality: 'high',
+    perf: { tier: 'high', forced: false, renderScale: 1, cap: 1, shadowEvery: 2, shadowTick: 0, frames: 0, time: 0, fps: 60, good: 0 },
   };
   LP.game = { app };
 
@@ -334,10 +341,103 @@
   function onResize() {
     if (!renderer || !camera) return;
     const w = window.innerWidth, h = window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
-    renderer.setSize(w, h, false);
+    applyResolution();
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+  }
+
+  function detectQuality() {
+    const requested = (params.get('quality') || '').toLowerCase();
+    if (QUALITY_PROFILES[requested]) return { tier: requested, forced: true };
+    const uaMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || !!(navigator.userAgentData && navigator.userAgentData.mobile);
+    if (isCoarseDevice || uaMobile || params.get('touch') === '1') return { tier: 'low', forced: false };
+    const cores = navigator.hardwareConcurrency || 4;
+    const mem = navigator.deviceMemory || 4;
+    if (cores <= 4 || mem <= 4) return { tier: 'medium', forced: false };
+    return { tier: 'high', forced: false };
+  }
+
+  function applyResolution() {
+    if (!renderer || !app.perf) return;
+    const p = app.perf;
+    const dpr = window.devicePixelRatio || 1;
+    const pixelRatio = clamp(Math.min(dpr, p.cap) * p.renderScale, 0.58, 2);
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    document.documentElement.dataset.renderScale = pixelRatio.toFixed(2);
+  }
+
+  function setQualityTier(tier, initial = false) {
+    tier = QUALITY_PROFILES[tier] ? tier : 'high';
+    const profile = QUALITY_PROFILES[tier];
+    const p = app.perf;
+    const previousTier = p.tier;
+    p.tier = tier; app.quality = tier;
+    p.cap = profile.dprCap; p.minScale = profile.minScale; p.shadowEvery = profile.shadowEvery;
+    p.renderScale = Math.max(p.minScale, Math.min(1, p.renderScale));
+    // Переход на лёгкий профиль отключает тени и лишние источники света — это даёт
+    // запас, который можно сразу вложить в чёткость картинки, а не копить его секундами.
+    if (!initial && tier === 'low' && previousTier !== 'low') p.renderScale = Math.max(p.renderScale, 0.9);
+    document.body.classList.toggle('quality-high', tier === 'high');
+    document.body.classList.toggle('quality-medium', tier === 'medium');
+    document.body.classList.toggle('quality-low', tier === 'low');
+    if (world) world.setQuality(tier);
+    if (buggy) buggy.setQuality(tier);
+    if (effects) effects.setQuality(tier);
+    if (renderer) {
+      if (profile.shadows) {
+        renderer.shadowMap.enabled = true;
+        if (world && world.sun) world.sun.castShadow = true;
+      } else {
+        const wasEnabled = renderer.shadowMap.enabled;
+        renderer.shadowMap.enabled = false;
+        if (world && world.sun) world.sun.castShadow = false;
+        if (!initial && wasEnabled) {
+          scene.traverse((o) => {
+            if (!o.material) return;
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            for (const m of mats) m.needsUpdate = true;
+          });
+        }
+      }
+      renderer.shadowMap.needsUpdate = true;
+      applyResolution();
+    }
+  }
+
+  // Автоматическая подстройка под устройство: сначала плавно снижаем внутреннее
+  // разрешение, затем облегчаем эффекты/свет и тени. Цель — удерживать ~60 FPS.
+  function updateAdaptiveQuality(realDt) {
+    const p = app.perf;
+    if (!p || app.state === 'paused') return;
+    p.frames++;
+    p.time += Math.min(realDt, 0.25);
+    if (p.time < 0.9) return;
+    const fps = p.frames / p.time;
+    p.fps = fps;
+    p.frames = 0; p.time = 0;
+    if (p.forced) return;
+    if (fps < 57) {
+      p.good = 0;
+      if (p.renderScale > p.minScale + 0.025) {
+        p.renderScale = Math.max(p.minScale, p.renderScale - 0.12);
+        applyResolution();
+      } else if (p.tier !== 'low') {
+        setQualityTier(p.tier === 'high' ? 'medium' : 'low');
+      } else if (p.renderScale > 0.57) {
+        p.renderScale = Math.max(0.56, p.renderScale - 0.06);
+        applyResolution();
+      }
+    } else if (fps >= 59) {
+      p.good++;
+      if (p.good >= 4 && p.renderScale < 1) {
+        p.renderScale = Math.min(1, p.renderScale + 0.05);
+        p.good = 0;
+        applyResolution();
+      }
+    } else {
+      p.good = 0;
+    }
   }
 
   // ───────────────────────────── Ввод ─────────────────────────────
@@ -959,10 +1059,10 @@
     cur.z += (target.z - cur.z) * k;
   }
 
-  function updateCamera(dt, time, snap = false) {
+  function updateCamera(dt, time, snap = false, state = physics) {
     if (!camera || !physics) return;
     if (app.state === 'paused') return;
-    const p = physics;
+    const p = state || physics;
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
     const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
     let posX, posY, posZ, lookX, lookY, lookZ, fov, lambdaPos, lambdaLook, shake = 0;
@@ -1076,9 +1176,11 @@
       `u ${p.u.toFixed(4)}   progress ${p.totalProgress.toFixed(4)} / ${p.targetProgress.toFixed(4)}   laps ${p.lapsDone}`,
       `time ${app.elapsed.toFixed(2)}   best ${app.best ? app.best.toFixed(2) : '—'}   boost ${p.boost.toFixed(2)}`,
       `input thr ${(p.inputDebug && p.inputDebug.throttle || 0).toFixed(2)} brk ${(p.inputDebug && p.inputDebug.brake || 0).toFixed(2)} str ${(p.inputDebug && p.inputDebug.steer || 0).toFixed(2)} ang ${(p.inputDebug && p.inputDebug._angle || 0).toFixed(2)} lat ${(p.inputDebug && p.inputDebug._lateral || 0).toFixed(1)} off ${(p.inputDebug && p.inputDebug._offset || 0).toFixed(1)}`,
+      `vf ${p.vf.toFixed(2)}   longAccel ${p.longAccel.toFixed(2)}   reverse ${p.reverseEngaged ? 'ON' : 'idle'}   reverseTimer ${p.reverseTimer.toFixed(2)}   jolt ${p.jolt.toFixed(2)}`,
       `xyz ${p.x.toFixed(1)} ${p.y.toFixed(2)} ${p.z.toFixed(1)}   yaw ${(p.yaw * 180 / Math.PI).toFixed(0)}`,
       `particles ${effects ? effects.parts.length : 0}   camera ${app.cameraMode} fov ${app.camFov.toFixed(1)}   coins ${coins ? coins.collected : 0}/${coins ? coins.total : 0}`,
       `audio ${audio && audio.ready ? audio.ctx.state : 'off'}   draw ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k`,
+      `quality ${app.perf.tier}${app.perf.forced ? '*' : ''}   fpsAvg ${app.perf.fps.toFixed(1)}   scale ${app.perf.renderScale.toFixed(2)}   pixelRatio ${renderer.getPixelRatio().toFixed(2)}   shadows ${renderer.shadowMap.enabled ? app.perf.shadowEvery + 'f' : 'off'}`,
     ].join('\n');
   }
 
@@ -1094,6 +1196,7 @@
     const time = now / 1000;
     fpsSmooth = fpsSmooth * 0.92 + (1 / Math.max(realDt, 0.001)) * 0.08;
     const active = app.state === 'driving' || app.state === 'finishing';
+    let renderState = physics;
     if (active) {
       accumulator += dt;
       let steps = 0;
@@ -1107,24 +1210,35 @@
         app.finishDelay -= dt;
         if (app.finishDelay <= 0) showResults();
       }
-      if (app.state === 'driving' || app.state === 'finishing') updateGameplay(dt, time);
+      if (app.state === 'driving' || app.state === 'finishing') {
+        renderState = physics.renderState(accumulator / FIXED);
+        updateGameplay(dt, time);
+      }
     }
     if (app.state !== 'paused') {
-      updateCamera(dt, time, false);
+      updateCamera(dt, time, false, renderState);
       if (app.state === 'intro' || app.state === 'results') {
         physics.rpm = physics.idleRpm + Math.sin(time * 4.7) * 24 + Math.sin(time * 8.3) * 11;
         physics.boost = damp(physics.boost, 0, 3, dt);
         physics.braking = 0;
         physics.speed = 0;
       }
-      buggy.update(dt, physics, time);
+      buggy.update(dt, renderState, time);
       world.update(dt, time, camera, buggy.root.position);
       effects.update(dt, camera, renderer, time);
       if (coins) coins.update(time);
     }
     if (app.state === 'driving' || app.state === 'finishing') updateHUD(time);
     updateAudio(dt, time);
+    if (renderer.shadowMap.enabled) {
+      app.perf.shadowTick++;
+      if (app.perf.shadowTick >= app.perf.shadowEvery) {
+        renderer.shadowMap.needsUpdate = true;
+        app.perf.shadowTick = 0;
+      }
+    }
     renderer.render(scene, camera);
+    updateAdaptiveQuality(realDt);
     updateDebug(now);
   }
 
@@ -1148,15 +1262,25 @@
 
       const canvas = dom.canvas || $('world');
       dom.canvas = canvas;
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance', stencil: false });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      isCoarseDevice = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ((navigator.maxTouchPoints || 0) > 0 && window.matchMedia && window.matchMedia('(hover: none)').matches);
+      if (isCoarseDevice || params.get('touch') === '1') document.body.classList.add('is-touch');
+      const detected = detectQuality();
+      const initialProfile = QUALITY_PROFILES[detected.tier];
+      app.perf.forced = detected.forced;
+      app.perf.tier = detected.tier;
+      app.perf.cap = initialProfile.dprCap;
+      app.perf.minScale = initialProfile.minScale;
+      app.perf.shadowEvery = initialProfile.shadowEvery;
+      app.perf.renderScale = 1;
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: initialProfile.antialias, alpha: false, powerPreference: 'high-performance', stencil: false });
+      applyResolution();
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.04;
-      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.enabled = initialProfile.shadows;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      renderer.shadowMap.autoUpdate = true;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
       scene = new THREE.Scene();
       camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.08, 1750);
       app.camPos = new THREE.Vector3(); app.camLook = new THREE.Vector3();
@@ -1179,6 +1303,7 @@
       audio.muted = app.prefs.muted; audio.volume = app.prefs.volume;
       audio.settings.engine = app.prefs.engine; audio.settings.tyres = app.prefs.tyres; audio.settings.ambient = app.prefs.ambient;
       physics = new LP.VehiclePhysics(track, world);
+      setQualityTier(detected.tier, true);
       dom.loaderStatus.textContent = 'Прогреваем турбину…';
       dom.loaderBar.style.width = '92%';
       await nextFrame();
@@ -1187,8 +1312,6 @@
       setupInput();
       applyPrefsUI();
       setText(dom.coinTotal, String(coins.total));
-      const isCoarse = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ((navigator.maxTouchPoints || 0) > 0 && window.matchMedia && window.matchMedia('(hover: none)').matches);
-      if (isCoarse || params.get('touch') === '1') document.body.classList.add('is-touch');
       const camParam = Number(params.get('cam'));
       if (Number.isFinite(camParam) && camParam >= 0 && camParam <= 2 && params.has('cam')) app.cameraMode = camParam | 0;
       app.state = 'intro';

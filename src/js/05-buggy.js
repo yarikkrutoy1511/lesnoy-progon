@@ -39,12 +39,54 @@
       this.buildLights();
       this.buildAntenna();
       this.attachWheels();
+      this.mergeStaticChassis();
+      this.setQuality('high');
       this.root.traverse((o) => {
         if (o.isMesh) {
           o.frustumCulled = false;
           if (o.material && o.material.isMeshStandardMaterial && o.castShadow !== false) o.castShadow = true;
         }
       });
+    }
+
+    // Все неподвижные детали кузова и подвески с одним материалом склеиваются в один
+    // буфер: вместо сотен draw call остаётся ~20 групп. Анимированные узлы (руль, флажок,
+    // запасное колесо) и прозрачные стёкла/наклейки не трогаем.
+    mergeStaticChassis() {
+      const buckets = new Map();
+      for (const child of [...this.chassis.children]) {
+        if (!child.isMesh || child.userData.dynamic || Array.isArray(child.material) || child.material.transparent) continue;
+        const key = child.material.uuid + (child.castShadow ? '|shadow' : '|noshadow');
+        let bucket = buckets.get(key);
+        if (!bucket) { bucket = { material: child.material, cast: child.castShadow, meshes: [] }; buckets.set(key, bucket); }
+        bucket.meshes.push(child);
+      }
+      for (const bucket of buckets.values()) {
+        if (bucket.meshes.length < 2) continue;
+        const parts = [];
+        for (const mesh of bucket.meshes) {
+          mesh.updateMatrix();
+          const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+          g.applyMatrix4(mesh.matrix);
+          parts.push(g);
+          this.chassis.remove(mesh);
+        }
+        const merged = new THREE.Mesh(LP.util.mergeGeometries(parts), bucket.material);
+        merged.castShadow = bucket.cast;
+        merged.receiveShadow = true;
+        merged.frustumCulled = false;
+        merged.name = 'batched-' + bucket.material.uuid.slice(0, 6);
+        this.chassis.add(merged);
+        for (const g of parts) g.dispose();
+      }
+    }
+
+    setQuality(level) {
+      const lvl = level === 'low' ? 0 : level === 'medium' ? 1 : 2;
+      if (this.headlightSpots) this.headlightSpots.forEach((s) => { s.visible = lvl >= 1; });
+      if (this.roofSpot) this.roofSpot.visible = lvl >= 2;
+      if (this.underGlow) this.underGlow.visible = lvl >= 2;
+      this.quality = level;
     }
 
     initMaterials() {

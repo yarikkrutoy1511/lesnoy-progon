@@ -8,6 +8,7 @@
     constructor(scene, max = 1100) {
       this.max = max;
       this.parts = [];
+      this.density = 1;
       this.positions = new Float32Array(max * 3);
       this.colors = new Float32Array(max * 3);
       this.sizes = new Float32Array(max);
@@ -68,7 +69,12 @@
       this.parts.push(p);
     }
 
+    setQuality(level) {
+      this.density = level === 'low' ? 0.42 : level === 'medium' ? 0.72 : 1;
+    }
+
     spawn(o) {
+      if (this.density < 1 && Math.random() > this.density) return;
       this.emit({
         x: o.x, y: o.y, z: o.z,
         vx: o.vx || 0, vy: o.vy || 0, vz: o.vz || 0,

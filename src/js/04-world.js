@@ -51,6 +51,7 @@
       this.buildForest();
       this.buildUndergrowth();
       this.buildAtmosphere();
+      this.setQuality('high');
     }
 
     // ───────────────────────────── Небо и свет ─────────────────────────────
@@ -133,7 +134,7 @@
       this.scene.add(this.ambient);
       this.sun = new THREE.DirectionalLight(C('#ffd2a0'), 3.4);
       this.sun.castShadow = true;
-      this.sun.shadow.mapSize.set(2048, 2048);
+      this.sun.shadow.mapSize.set(1024, 1024);
       this.sun.shadow.camera.left = -78;
       this.sun.shadow.camera.right = 78;
       this.sun.shadow.camera.top = 78;
@@ -155,7 +156,7 @@
 
     // ───────────────────────────── Рельеф ─────────────────────────────
     buildTerrain() {
-      const seg = 300;
+      const seg = 240;
       const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, seg, seg);
       geo.rotateX(-Math.PI / 2);
       const pos = geo.getAttribute('position');
@@ -202,11 +203,9 @@
       geo.computeVertexNormals();
       geo.computeBoundingSphere();
       this.tex.ground.repeat.set(136, 136);
-      const mat = new THREE.MeshStandardMaterial({
+      const mat = new THREE.MeshLambertMaterial({
         map: this.tex.ground,
         vertexColors: true,
-        roughness: 1,
-        metalness: 0,
       });
       this.terrain = new THREE.Mesh(geo, mat);
       this.terrain.receiveShadow = true;
@@ -264,7 +263,7 @@
     buildRoad() {
       const track = this.track;
       const half = track.halfWidth;
-      const cols = 9;
+      const cols = 5;
 
       // Грунтовая подушка и обочины.
       const shoulderGeo = this.ribbonGeometry(
@@ -569,13 +568,16 @@
         total++;
       }
 
-      const pineMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, flatShading: true });
-      const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
-      const barkPine = new THREE.MeshStandardMaterial({ map: LP.Textures.barkTexture('pine'), color: C('#d7c6ac'), roughness: 0.95 });
-      const barkBirch = new THREE.MeshStandardMaterial({ map: LP.Textures.barkTexture('birch'), color: C('#e7e2d2'), roughness: 0.9 });
+      // Для леса достаточно ламбертовского освещения: оно заметно дешевле PBR на каждом
+      // пикселе густой листвы, а характерный низкополигональный стиль сохраняется.
+      const pineMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+      const leafMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+      const barkPine = new THREE.MeshLambertMaterial({ map: LP.Textures.barkTexture('pine'), color: C('#d7c6ac') });
+      const barkBirch = new THREE.MeshLambertMaterial({ map: LP.Textures.barkTexture('birch'), color: C('#e7e2d2') });
       const dummy = new THREE.Object3D();
       const tint = new THREE.Color();
       this.forestMeshes = [];
+      this.forestBatches = [];
 
       const specs = {
         spruce: {
@@ -619,13 +621,14 @@
         trunks.instanceMatrix.needsUpdate = true;
         crowns.instanceMatrix.needsUpdate = true;
         if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
-        trunks.castShadow = true;
+        trunks.castShadow = false;
         trunks.receiveShadow = true;
         crowns.castShadow = true;
         crowns.receiveShadow = false;
         this.scene.add(trunks);
         this.scene.add(crowns);
         this.forestMeshes.push(trunks, crowns);
+        this.forestBatches.push({ trunks, crowns, total: list.length });
         if (type === 'spruce') {
           this.spruceFoliageGeo = spec.foliage;
           this.spruceMaterial = spec.material;
@@ -639,9 +642,7 @@
       const track = this.track;
       const r = rng(88031);
       const grassGeo = makeGrassTuftGeometry();
-      const grassMat = new THREE.MeshStandardMaterial({
-        vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide,
-      });
+      const grassMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
       const placements = [];
       // Густые пучки травы по кромке трассы.
       for (let i = 0; i < 4200; i++) {
@@ -695,6 +696,7 @@
       grass.frustumCulled = false;
       this.scene.add(grass);
       this.grass = grass;
+      this._grassTotal = placements.length;
 
       // Молодые ёлочки-подросток оживляют подлесок.
       if (this.spruceFoliageGeo) {
@@ -721,15 +723,16 @@
         }
         sap.instanceMatrix.needsUpdate = true;
         if (sap.instanceColor) sap.instanceColor.needsUpdate = true;
-        sap.castShadow = true;
+        sap.castShadow = false;
         sap.receiveShadow = false;
         this.scene.add(sap);
         this.saplings = sap;
+        this._saplingTotal = saplingCount;
       }
 
       // Валуны и замшелые камни.
       const rockGeo = makeRockGeometry();
-      const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0, flatShading: true });
+      const rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
       const rocks = [];
       for (let i = 0; i < 270; i++) {
         let x, z, info, ok = false;
@@ -766,10 +769,11 @@
       }
       rockMesh.instanceMatrix.needsUpdate = true;
       rockMesh.instanceColor.needsUpdate = true;
-      rockMesh.castShadow = true;
+      rockMesh.castShadow = false;
       rockMesh.receiveShadow = true;
       this.scene.add(rockMesh);
       this.rocks = rockMesh;
+      this._rockTotal = rocks.length;
     }
 
     // ───────────────────────────── Атмосфера ─────────────────────────────
@@ -829,6 +833,33 @@
     }
 
     // ───────────────────────────── Коллайдеры и обновление ─────────────────────────────
+    // Профили качества для окружения: на слабых GPU убираем лишние источники света,
+    // часть тумана и пыльцы, не меняя геометрию трассы и физику.
+    setQuality(level) {
+      this.quality = level;
+      if (this.rim) this.rim.visible = level !== 'low';
+      if (this.motes) this.motes.visible = level !== 'low';
+      // На слабых устройствах уменьшаем количество инстансов леса и подлеска:
+      // выборка равномерная, поэтому лес остаётся плотным, но вершин меньше на 35–45%.
+      const treeFactor = level === 'low' ? 0.58 : level === 'medium' ? 0.84 : 1;
+      if (this.forestBatches) {
+        for (const b of this.forestBatches) {
+          const count = Math.max(1, Math.floor(b.total * treeFactor));
+          b.trunks.count = count;
+          b.crowns.count = count;
+        }
+      }
+      if (this.saplings && this._saplingTotal) this.saplings.count = Math.max(1, Math.floor(this._saplingTotal * (level === 'low' ? 0.42 : level === 'medium' ? 0.76 : 1)));
+      if (this.grass && this._grassTotal) this.grass.count = Math.max(1, Math.floor(this._grassTotal * (level === 'low' ? 0.45 : level === 'medium' ? 0.78 : 1)));
+      if (this.rocks && this._rockTotal) this.rocks.count = Math.max(1, Math.floor(this._rockTotal * (level === 'low' ? 0.55 : level === 'medium' ? 0.82 : 1)));
+      for (let i = 0; i < this.wisps.length; i++) {
+        this.wisps[i].sprite.visible = level === 'high' || (level === 'medium' ? i % 2 === 0 : i % 4 === 0);
+      }
+      if (this.clouds) {
+        for (let i = 0; i < this.clouds.length; i++) this.clouds[i].visible = level !== 'low' || i < 4;
+      }
+    }
+
     addCollider(x, z, r, kind) {
       const c = { x, z, r, kind };
       this.colliders.push(c);
@@ -935,14 +966,14 @@
     const rr = rng(9322);
     const parts = [];
     const lobes = [
-      [1, 0.0, 13.1, 0.2, 2.05, 1.25, 2.0, '#2b4a33'],
+      [0, 0.0, 13.1, 0.2, 2.05, 1.25, 2.0, '#2b4a33'],
       [0, 2.05, 14.3, 0.4, 2.25, 1.42, 2.1, '#365837'],
       [0, -2.05, 14.15, -0.2, 2.3, 1.45, 2.15, '#345536'],
       [0, 0.55, 14.0, 1.85, 2.12, 1.3, 2.08, '#3d603b'],
       [0, -0.55, 14.25, -1.85, 2.05, 1.32, 1.95, '#355738'],
       [1, 0.1, 15.95, 0.05, 2.72, 1.62, 2.62, '#466741'],
-      [1, 1.45, 16.1, 0.45, 1.72, 1.35, 1.66, '#527346'],
-      [1, -1.22, 16.0, -0.35, 1.8, 1.36, 1.72, '#496b40'],
+      [0, 1.45, 16.1, 0.45, 1.72, 1.35, 1.66, '#527346'],
+      [0, -1.22, 16.0, -0.35, 1.8, 1.36, 1.72, '#496b40'],
       [0, -0.2, 16.95, 0.25, 1.48, 1.38, 1.45, '#5b7b4c'],
       [0, 0.1, 15.3, 1.3, 1.6, 1.2, 1.6, '#507146'],
     ];

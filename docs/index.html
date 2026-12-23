@@ -371,7 +371,7 @@ body.is-muted #soundToggle { color: rgba(246, 236, 213, 0.52); }
 .cluster {
   position: absolute; right: clamp(16px, 2.25vw, 38px); bottom: clamp(8px, 1.1vh, 18px);
   width: clamp(270px, 23vw, 334px); aspect-ratio: 1; pointer-events: none;
-  filter: drop-shadow(0 16px 28px rgba(0, 0, 0, 0.28));
+  filter: none;
 }
 #gauge { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cluster__center { position: absolute; left: 50%; top: 47.4%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; }
@@ -549,6 +549,18 @@ body.is-touch .brand__text small { display: none; }
 @keyframes modalUp { from { opacity: 0; transform: translateY(18px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes softPulse { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
 @keyframes coinBump { 0% { transform: scale(1); } 45% { transform: scale(1.11) rotate(-1.6deg); } 100% { transform: scale(1); } }
+
+/* ───────────── Производительность: никаких полноэкранных blur над живым WebGL ───────────── */
+body.is-driving .hud *,
+body.is-driving .topbar *,
+body.quality-medium .app *,
+body.quality-low .app * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.quality-low .grain,
+body.quality-low .boost-overlay,
+body.quality-low .mud-overlay { display: none; }
 
 /* ───────────── Адаптивность ───────────── */
 @media (max-width: 1280px) {
@@ -1764,6 +1776,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       this.buildForest();
       this.buildUndergrowth();
       this.buildAtmosphere();
+      this.setQuality('high');
     }
 
     // ───────────────────────────── Небо и свет ─────────────────────────────
@@ -1846,7 +1859,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       this.scene.add(this.ambient);
       this.sun = new THREE.DirectionalLight(C('#ffd2a0'), 3.4);
       this.sun.castShadow = true;
-      this.sun.shadow.mapSize.set(2048, 2048);
+      this.sun.shadow.mapSize.set(1024, 1024);
       this.sun.shadow.camera.left = -78;
       this.sun.shadow.camera.right = 78;
       this.sun.shadow.camera.top = 78;
@@ -1868,7 +1881,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
 
     // ───────────────────────────── Рельеф ─────────────────────────────
     buildTerrain() {
-      const seg = 300;
+      const seg = 240;
       const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, seg, seg);
       geo.rotateX(-Math.PI / 2);
       const pos = geo.getAttribute('position');
@@ -1915,11 +1928,9 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       geo.computeVertexNormals();
       geo.computeBoundingSphere();
       this.tex.ground.repeat.set(136, 136);
-      const mat = new THREE.MeshStandardMaterial({
+      const mat = new THREE.MeshLambertMaterial({
         map: this.tex.ground,
         vertexColors: true,
-        roughness: 1,
-        metalness: 0,
       });
       this.terrain = new THREE.Mesh(geo, mat);
       this.terrain.receiveShadow = true;
@@ -1977,7 +1988,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     buildRoad() {
       const track = this.track;
       const half = track.halfWidth;
-      const cols = 9;
+      const cols = 5;
 
       // Грунтовая подушка и обочины.
       const shoulderGeo = this.ribbonGeometry(
@@ -2282,13 +2293,16 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
         total++;
       }
 
-      const pineMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, flatShading: true });
-      const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
-      const barkPine = new THREE.MeshStandardMaterial({ map: LP.Textures.barkTexture('pine'), color: C('#d7c6ac'), roughness: 0.95 });
-      const barkBirch = new THREE.MeshStandardMaterial({ map: LP.Textures.barkTexture('birch'), color: C('#e7e2d2'), roughness: 0.9 });
+      // Для леса достаточно ламбертовского освещения: оно заметно дешевле PBR на каждом
+      // пикселе густой листвы, а характерный низкополигональный стиль сохраняется.
+      const pineMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+      const leafMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+      const barkPine = new THREE.MeshLambertMaterial({ map: LP.Textures.barkTexture('pine'), color: C('#d7c6ac') });
+      const barkBirch = new THREE.MeshLambertMaterial({ map: LP.Textures.barkTexture('birch'), color: C('#e7e2d2') });
       const dummy = new THREE.Object3D();
       const tint = new THREE.Color();
       this.forestMeshes = [];
+      this.forestBatches = [];
 
       const specs = {
         spruce: {
@@ -2332,13 +2346,14 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
         trunks.instanceMatrix.needsUpdate = true;
         crowns.instanceMatrix.needsUpdate = true;
         if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
-        trunks.castShadow = true;
+        trunks.castShadow = false;
         trunks.receiveShadow = true;
         crowns.castShadow = true;
         crowns.receiveShadow = false;
         this.scene.add(trunks);
         this.scene.add(crowns);
         this.forestMeshes.push(trunks, crowns);
+        this.forestBatches.push({ trunks, crowns, total: list.length });
         if (type === 'spruce') {
           this.spruceFoliageGeo = spec.foliage;
           this.spruceMaterial = spec.material;
@@ -2352,9 +2367,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       const track = this.track;
       const r = rng(88031);
       const grassGeo = makeGrassTuftGeometry();
-      const grassMat = new THREE.MeshStandardMaterial({
-        vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide,
-      });
+      const grassMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
       const placements = [];
       // Густые пучки травы по кромке трассы.
       for (let i = 0; i < 4200; i++) {
@@ -2408,6 +2421,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       grass.frustumCulled = false;
       this.scene.add(grass);
       this.grass = grass;
+      this._grassTotal = placements.length;
 
       // Молодые ёлочки-подросток оживляют подлесок.
       if (this.spruceFoliageGeo) {
@@ -2434,15 +2448,16 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
         }
         sap.instanceMatrix.needsUpdate = true;
         if (sap.instanceColor) sap.instanceColor.needsUpdate = true;
-        sap.castShadow = true;
+        sap.castShadow = false;
         sap.receiveShadow = false;
         this.scene.add(sap);
         this.saplings = sap;
+        this._saplingTotal = saplingCount;
       }
 
       // Валуны и замшелые камни.
       const rockGeo = makeRockGeometry();
-      const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0, flatShading: true });
+      const rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
       const rocks = [];
       for (let i = 0; i < 270; i++) {
         let x, z, info, ok = false;
@@ -2479,10 +2494,11 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       }
       rockMesh.instanceMatrix.needsUpdate = true;
       rockMesh.instanceColor.needsUpdate = true;
-      rockMesh.castShadow = true;
+      rockMesh.castShadow = false;
       rockMesh.receiveShadow = true;
       this.scene.add(rockMesh);
       this.rocks = rockMesh;
+      this._rockTotal = rocks.length;
     }
 
     // ───────────────────────────── Атмосфера ─────────────────────────────
@@ -2542,6 +2558,33 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     }
 
     // ───────────────────────────── Коллайдеры и обновление ─────────────────────────────
+    // Профили качества для окружения: на слабых GPU убираем лишние источники света,
+    // часть тумана и пыльцы, не меняя геометрию трассы и физику.
+    setQuality(level) {
+      this.quality = level;
+      if (this.rim) this.rim.visible = level !== 'low';
+      if (this.motes) this.motes.visible = level !== 'low';
+      // На слабых устройствах уменьшаем количество инстансов леса и подлеска:
+      // выборка равномерная, поэтому лес остаётся плотным, но вершин меньше на 35–45%.
+      const treeFactor = level === 'low' ? 0.58 : level === 'medium' ? 0.84 : 1;
+      if (this.forestBatches) {
+        for (const b of this.forestBatches) {
+          const count = Math.max(1, Math.floor(b.total * treeFactor));
+          b.trunks.count = count;
+          b.crowns.count = count;
+        }
+      }
+      if (this.saplings && this._saplingTotal) this.saplings.count = Math.max(1, Math.floor(this._saplingTotal * (level === 'low' ? 0.42 : level === 'medium' ? 0.76 : 1)));
+      if (this.grass && this._grassTotal) this.grass.count = Math.max(1, Math.floor(this._grassTotal * (level === 'low' ? 0.45 : level === 'medium' ? 0.78 : 1)));
+      if (this.rocks && this._rockTotal) this.rocks.count = Math.max(1, Math.floor(this._rockTotal * (level === 'low' ? 0.55 : level === 'medium' ? 0.82 : 1)));
+      for (let i = 0; i < this.wisps.length; i++) {
+        this.wisps[i].sprite.visible = level === 'high' || (level === 'medium' ? i % 2 === 0 : i % 4 === 0);
+      }
+      if (this.clouds) {
+        for (let i = 0; i < this.clouds.length; i++) this.clouds[i].visible = level !== 'low' || i < 4;
+      }
+    }
+
     addCollider(x, z, r, kind) {
       const c = { x, z, r, kind };
       this.colliders.push(c);
@@ -2648,14 +2691,14 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     const rr = rng(9322);
     const parts = [];
     const lobes = [
-      [1, 0.0, 13.1, 0.2, 2.05, 1.25, 2.0, '#2b4a33'],
+      [0, 0.0, 13.1, 0.2, 2.05, 1.25, 2.0, '#2b4a33'],
       [0, 2.05, 14.3, 0.4, 2.25, 1.42, 2.1, '#365837'],
       [0, -2.05, 14.15, -0.2, 2.3, 1.45, 2.15, '#345536'],
       [0, 0.55, 14.0, 1.85, 2.12, 1.3, 2.08, '#3d603b'],
       [0, -0.55, 14.25, -1.85, 2.05, 1.32, 1.95, '#355738'],
       [1, 0.1, 15.95, 0.05, 2.72, 1.62, 2.62, '#466741'],
-      [1, 1.45, 16.1, 0.45, 1.72, 1.35, 1.66, '#527346'],
-      [1, -1.22, 16.0, -0.35, 1.8, 1.36, 1.72, '#496b40'],
+      [0, 1.45, 16.1, 0.45, 1.72, 1.35, 1.66, '#527346'],
+      [0, -1.22, 16.0, -0.35, 1.8, 1.36, 1.72, '#496b40'],
       [0, -0.2, 16.95, 0.25, 1.48, 1.38, 1.45, '#5b7b4c'],
       [0, 0.1, 15.3, 1.3, 1.6, 1.2, 1.6, '#507146'],
     ];
@@ -2886,12 +2929,54 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       this.buildLights();
       this.buildAntenna();
       this.attachWheels();
+      this.mergeStaticChassis();
+      this.setQuality('high');
       this.root.traverse((o) => {
         if (o.isMesh) {
           o.frustumCulled = false;
           if (o.material && o.material.isMeshStandardMaterial && o.castShadow !== false) o.castShadow = true;
         }
       });
+    }
+
+    // Все неподвижные детали кузова и подвески с одним материалом склеиваются в один
+    // буфер: вместо сотен draw call остаётся ~20 групп. Анимированные узлы (руль, флажок,
+    // запасное колесо) и прозрачные стёкла/наклейки не трогаем.
+    mergeStaticChassis() {
+      const buckets = new Map();
+      for (const child of [...this.chassis.children]) {
+        if (!child.isMesh || child.userData.dynamic || Array.isArray(child.material) || child.material.transparent) continue;
+        const key = child.material.uuid + (child.castShadow ? '|shadow' : '|noshadow');
+        let bucket = buckets.get(key);
+        if (!bucket) { bucket = { material: child.material, cast: child.castShadow, meshes: [] }; buckets.set(key, bucket); }
+        bucket.meshes.push(child);
+      }
+      for (const bucket of buckets.values()) {
+        if (bucket.meshes.length < 2) continue;
+        const parts = [];
+        for (const mesh of bucket.meshes) {
+          mesh.updateMatrix();
+          const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+          g.applyMatrix4(mesh.matrix);
+          parts.push(g);
+          this.chassis.remove(mesh);
+        }
+        const merged = new THREE.Mesh(LP.util.mergeGeometries(parts), bucket.material);
+        merged.castShadow = bucket.cast;
+        merged.receiveShadow = true;
+        merged.frustumCulled = false;
+        merged.name = 'batched-' + bucket.material.uuid.slice(0, 6);
+        this.chassis.add(merged);
+        for (const g of parts) g.dispose();
+      }
+    }
+
+    setQuality(level) {
+      const lvl = level === 'low' ? 0 : level === 'medium' ? 1 : 2;
+      if (this.headlightSpots) this.headlightSpots.forEach((s) => { s.visible = lvl >= 1; });
+      if (this.roofSpot) this.roofSpot.visible = lvl >= 2;
+      if (this.underGlow) this.underGlow.visible = lvl >= 2;
+      this.quality = level;
     }
 
     initMaterials() {
@@ -3593,6 +3678,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     constructor(scene, max = 1100) {
       this.max = max;
       this.parts = [];
+      this.density = 1;
       this.positions = new Float32Array(max * 3);
       this.colors = new Float32Array(max * 3);
       this.sizes = new Float32Array(max);
@@ -3653,7 +3739,12 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       this.parts.push(p);
     }
 
+    setQuality(level) {
+      this.density = level === 'low' ? 0.42 : level === 'medium' ? 0.72 : 1;
+    }
+
     spawn(o) {
+      if (this.density < 1 && Math.random() > this.density) return;
       this.emit({
         x: o.x, y: o.y, z: o.z,
         vx: o.vx || 0, vy: o.vy || 0, vz: o.vz || 0,
@@ -4280,6 +4371,15 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       this.lastLanding = 0;
       this.wheelTravel = [0, 0, 0, 0];
       this.wheelTravelVel = [0, 0, 0, 0];
+      // Предыдущее состояние для интерполяции между шагами физики 120 Гц.
+      this.prevX = 0; this.prevY = 0; this.prevZ = 0; this.prevYaw = 0; this.prevSteerAngle = 0;
+      this.prevQuat = new THREE.Quaternion();
+      this.prevWheelTravel = [0, 0, 0, 0];
+      this._renderState = Object.create(this);
+      this._renderState.quat = new THREE.Quaternion();
+      this._renderState.wheelTravel = [0, 0, 0, 0];
+      this.reverseTimer = 0;
+      this.reverseEngaged = false;
       this.gear = 1;
       this.rpm = this.idleRpm;
       this.boost = 0;
@@ -4354,16 +4454,44 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       this.vy = 0; this.airborne = false; this.airTime = 0;
       this.wheelTravel = [0, 0, 0, 0];
       this.wheelTravelVel = [0, 0, 0, 0];
+      this.reverseTimer = 0; this.reverseEngaged = false;
       this.prevU = f.u;
       this.u = f.u;
       this.region = this.track.regionAt(f.u);
       this.updatePose(0, true);
+      this.syncPrevious();
+    }
+
+    syncPrevious() {
+      this.prevX = this.x; this.prevY = this.y; this.prevZ = this.z;
+      this.prevYaw = this.yaw; this.prevQuat.copy(this.quat);
+      this.prevSteerAngle = this.steerAngle;
+      for (let i = 0; i < 4; i++) this.prevWheelTravel[i] = this.wheelTravel[i];
+      this.renderState(1);
+    }
+
+    // Состояние для отрисовки: линейная интерполяция положения/углов и slerp ориентации.
+    renderState(alpha) {
+      const a = clamp(alpha, 0, 1);
+      const s = this._renderState;
+      s.x = lerp(this.prevX, this.x, a);
+      s.y = lerp(this.prevY, this.y, a);
+      s.z = lerp(this.prevZ, this.z, a);
+      s.yaw = lerp(this.prevYaw, this.yaw, a);
+      s.steerAngle = lerp(this.prevSteerAngle, this.steerAngle, a);
+      s.quat.copy(this.prevQuat).slerp(this.quat, a);
+      for (let i = 0; i < 4; i++) s.wheelTravel[i] = lerp(this.prevWheelTravel[i], this.wheelTravel[i], a);
+      return s;
     }
 
     step(dt, input) {
       dt = Math.min(dt, 1 / 45);
       const T = this.track;
       const wasAirborne = this.airborne;
+      this.prevX = this.x; this.prevY = this.y; this.prevZ = this.z;
+      this.prevYaw = this.yaw; this.prevQuat.copy(this.quat);
+      this.prevSteerAngle = this.steerAngle;
+      for (let i = 0; i < 4; i++) this.prevWheelTravel[i] = this.wheelTravel[i];
       const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
       const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
       let vf = this.vx * fx + this.vz * fz;
@@ -4426,14 +4554,37 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       // Рабочий тормоз и задний ход.
       let braking = 0;
       if (!wasAirborne && brake > 0.01) {
-        if (vf > 0.5) {
+        if (vf > 0.001) {
+          // Плавное рабочее торможение до полной остановки.
           const bd = 17.5 * brake;
           vf = Math.max(0, vf - bd * dt);
           braking = Math.max(braking, brake);
+          this.reverseTimer = 0;
+          this.reverseEngaged = false;
+        } else if (!this.reverseEngaged) {
+          // Небольшая пауза на нуле: багги не «клюёт» назад мгновенно при удержании тормоза.
+          braking = Math.max(braking, brake);
+          if (vf < -0.03) {
+            // Если машина сама катится назад под уклон, сначала останавливаем её тормозом.
+            vf = Math.min(0, vf + 15 * brake * dt);
+            this.reverseTimer = 0;
+          } else {
+            vf = 0;
+            this.reverseTimer += dt;
+            if (this.reverseTimer >= 0.26) {
+              this.reverseEngaged = true;
+              this.reverseTimer = 0;
+            }
+          }
         } else {
+          // Задний ход включается только после осознанной паузы на тормозе.
           const revAcc = (type === 'mud' ? 3.15 : 6.0) * brake * (1 + 0.2 * this.boost);
           vf = Math.max(-9.2, vf - revAcc * dt);
+          braking = Math.max(braking, Math.min(1, brake * 0.65));
         }
+      } else if (!wasAirborne) {
+        this.reverseTimer = 0;
+        this.reverseEngaged = false;
       }
       // Ручник блокирует задние колёса и помогает закинуть корму.
       if (handbrake) {
@@ -4786,6 +4937,11 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
   const DEBUG = params.has('debug');
   const AUTO = params.get('autopilot') === '1' || params.get('demo') === '1';
   const FIXED = 1 / 120;
+  const QUALITY_PROFILES = {
+    high: { antialias: true, dprCap: 1.5, minScale: 0.72, shadows: true, shadowEvery: 2 },
+    medium: { antialias: true, dprCap: 1.18, minScale: 0.68, shadows: true, shadowEvery: 3 },
+    low: { antialias: false, dprCap: 1.0, minScale: 0.62, shadows: false, shadowEvery: 0 },
+  };
   const BEST_KEY = 'lesnoy-progon-best-v1';
   const SOUND_KEY = 'lesnoy-progon-sound-v1';
   const pad2 = (n) => String(n).padStart(2, '0');
@@ -4808,7 +4964,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
 
   let renderer, scene, camera, track, world, buggy, effects, audio, physics, coins;
   let gaugeCtx = null, mapTransform = null;
-  let lastTime = 0, accumulator = 0, fpsSmooth = 60, debugLast = 0;
+  let lastTime = 0, accumulator = 0, fpsSmooth = 60, debugLast = 0, isCoarseDevice = false;
   const keys = new Set();
   const touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, boost: false };
 
@@ -4820,6 +4976,8 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     best: null, lastLapAt: 0, newRecord: false, coinCombo: 0, lastCoinAt: -10,
     prefs: { muted: false, volume: 0.8, engine: 0.8, tyres: 0.8, ambient: 0.65 },
     domCache: {},
+    quality: 'high',
+    perf: { tier: 'high', forced: false, renderScale: 1, cap: 1, shadowEvery: 2, shadowTick: 0, frames: 0, time: 0, fps: 60, good: 0 },
   };
   LP.game = { app };
 
@@ -5112,10 +5270,103 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
   function onResize() {
     if (!renderer || !camera) return;
     const w = window.innerWidth, h = window.innerHeight;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
-    renderer.setSize(w, h, false);
+    applyResolution();
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+  }
+
+  function detectQuality() {
+    const requested = (params.get('quality') || '').toLowerCase();
+    if (QUALITY_PROFILES[requested]) return { tier: requested, forced: true };
+    const uaMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || !!(navigator.userAgentData && navigator.userAgentData.mobile);
+    if (isCoarseDevice || uaMobile || params.get('touch') === '1') return { tier: 'low', forced: false };
+    const cores = navigator.hardwareConcurrency || 4;
+    const mem = navigator.deviceMemory || 4;
+    if (cores <= 4 || mem <= 4) return { tier: 'medium', forced: false };
+    return { tier: 'high', forced: false };
+  }
+
+  function applyResolution() {
+    if (!renderer || !app.perf) return;
+    const p = app.perf;
+    const dpr = window.devicePixelRatio || 1;
+    const pixelRatio = clamp(Math.min(dpr, p.cap) * p.renderScale, 0.58, 2);
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    document.documentElement.dataset.renderScale = pixelRatio.toFixed(2);
+  }
+
+  function setQualityTier(tier, initial = false) {
+    tier = QUALITY_PROFILES[tier] ? tier : 'high';
+    const profile = QUALITY_PROFILES[tier];
+    const p = app.perf;
+    const previousTier = p.tier;
+    p.tier = tier; app.quality = tier;
+    p.cap = profile.dprCap; p.minScale = profile.minScale; p.shadowEvery = profile.shadowEvery;
+    p.renderScale = Math.max(p.minScale, Math.min(1, p.renderScale));
+    // Переход на лёгкий профиль отключает тени и лишние источники света — это даёт
+    // запас, который можно сразу вложить в чёткость картинки, а не копить его секундами.
+    if (!initial && tier === 'low' && previousTier !== 'low') p.renderScale = Math.max(p.renderScale, 0.9);
+    document.body.classList.toggle('quality-high', tier === 'high');
+    document.body.classList.toggle('quality-medium', tier === 'medium');
+    document.body.classList.toggle('quality-low', tier === 'low');
+    if (world) world.setQuality(tier);
+    if (buggy) buggy.setQuality(tier);
+    if (effects) effects.setQuality(tier);
+    if (renderer) {
+      if (profile.shadows) {
+        renderer.shadowMap.enabled = true;
+        if (world && world.sun) world.sun.castShadow = true;
+      } else {
+        const wasEnabled = renderer.shadowMap.enabled;
+        renderer.shadowMap.enabled = false;
+        if (world && world.sun) world.sun.castShadow = false;
+        if (!initial && wasEnabled) {
+          scene.traverse((o) => {
+            if (!o.material) return;
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            for (const m of mats) m.needsUpdate = true;
+          });
+        }
+      }
+      renderer.shadowMap.needsUpdate = true;
+      applyResolution();
+    }
+  }
+
+  // Автоматическая подстройка под устройство: сначала плавно снижаем внутреннее
+  // разрешение, затем облегчаем эффекты/свет и тени. Цель — удерживать ~60 FPS.
+  function updateAdaptiveQuality(realDt) {
+    const p = app.perf;
+    if (!p || app.state === 'paused') return;
+    p.frames++;
+    p.time += Math.min(realDt, 0.25);
+    if (p.time < 0.9) return;
+    const fps = p.frames / p.time;
+    p.fps = fps;
+    p.frames = 0; p.time = 0;
+    if (p.forced) return;
+    if (fps < 57) {
+      p.good = 0;
+      if (p.renderScale > p.minScale + 0.025) {
+        p.renderScale = Math.max(p.minScale, p.renderScale - 0.12);
+        applyResolution();
+      } else if (p.tier !== 'low') {
+        setQualityTier(p.tier === 'high' ? 'medium' : 'low');
+      } else if (p.renderScale > 0.57) {
+        p.renderScale = Math.max(0.56, p.renderScale - 0.06);
+        applyResolution();
+      }
+    } else if (fps >= 59) {
+      p.good++;
+      if (p.good >= 4 && p.renderScale < 1) {
+        p.renderScale = Math.min(1, p.renderScale + 0.05);
+        p.good = 0;
+        applyResolution();
+      }
+    } else {
+      p.good = 0;
+    }
   }
 
   // ───────────────────────────── Ввод ─────────────────────────────
@@ -5737,10 +5988,10 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     cur.z += (target.z - cur.z) * k;
   }
 
-  function updateCamera(dt, time, snap = false) {
+  function updateCamera(dt, time, snap = false, state = physics) {
     if (!camera || !physics) return;
     if (app.state === 'paused') return;
-    const p = physics;
+    const p = state || physics;
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
     const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
     let posX, posY, posZ, lookX, lookY, lookZ, fov, lambdaPos, lambdaLook, shake = 0;
@@ -5854,9 +6105,11 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       `u ${p.u.toFixed(4)}   progress ${p.totalProgress.toFixed(4)} / ${p.targetProgress.toFixed(4)}   laps ${p.lapsDone}`,
       `time ${app.elapsed.toFixed(2)}   best ${app.best ? app.best.toFixed(2) : '—'}   boost ${p.boost.toFixed(2)}`,
       `input thr ${(p.inputDebug && p.inputDebug.throttle || 0).toFixed(2)} brk ${(p.inputDebug && p.inputDebug.brake || 0).toFixed(2)} str ${(p.inputDebug && p.inputDebug.steer || 0).toFixed(2)} ang ${(p.inputDebug && p.inputDebug._angle || 0).toFixed(2)} lat ${(p.inputDebug && p.inputDebug._lateral || 0).toFixed(1)} off ${(p.inputDebug && p.inputDebug._offset || 0).toFixed(1)}`,
+      `vf ${p.vf.toFixed(2)}   longAccel ${p.longAccel.toFixed(2)}   reverse ${p.reverseEngaged ? 'ON' : 'idle'}   reverseTimer ${p.reverseTimer.toFixed(2)}   jolt ${p.jolt.toFixed(2)}`,
       `xyz ${p.x.toFixed(1)} ${p.y.toFixed(2)} ${p.z.toFixed(1)}   yaw ${(p.yaw * 180 / Math.PI).toFixed(0)}`,
       `particles ${effects ? effects.parts.length : 0}   camera ${app.cameraMode} fov ${app.camFov.toFixed(1)}   coins ${coins ? coins.collected : 0}/${coins ? coins.total : 0}`,
       `audio ${audio && audio.ready ? audio.ctx.state : 'off'}   draw ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k`,
+      `quality ${app.perf.tier}${app.perf.forced ? '*' : ''}   fpsAvg ${app.perf.fps.toFixed(1)}   scale ${app.perf.renderScale.toFixed(2)}   pixelRatio ${renderer.getPixelRatio().toFixed(2)}   shadows ${renderer.shadowMap.enabled ? app.perf.shadowEvery + 'f' : 'off'}`,
     ].join('\n');
   }
 
@@ -5872,6 +6125,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     const time = now / 1000;
     fpsSmooth = fpsSmooth * 0.92 + (1 / Math.max(realDt, 0.001)) * 0.08;
     const active = app.state === 'driving' || app.state === 'finishing';
+    let renderState = physics;
     if (active) {
       accumulator += dt;
       let steps = 0;
@@ -5885,24 +6139,35 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
         app.finishDelay -= dt;
         if (app.finishDelay <= 0) showResults();
       }
-      if (app.state === 'driving' || app.state === 'finishing') updateGameplay(dt, time);
+      if (app.state === 'driving' || app.state === 'finishing') {
+        renderState = physics.renderState(accumulator / FIXED);
+        updateGameplay(dt, time);
+      }
     }
     if (app.state !== 'paused') {
-      updateCamera(dt, time, false);
+      updateCamera(dt, time, false, renderState);
       if (app.state === 'intro' || app.state === 'results') {
         physics.rpm = physics.idleRpm + Math.sin(time * 4.7) * 24 + Math.sin(time * 8.3) * 11;
         physics.boost = damp(physics.boost, 0, 3, dt);
         physics.braking = 0;
         physics.speed = 0;
       }
-      buggy.update(dt, physics, time);
+      buggy.update(dt, renderState, time);
       world.update(dt, time, camera, buggy.root.position);
       effects.update(dt, camera, renderer, time);
       if (coins) coins.update(time);
     }
     if (app.state === 'driving' || app.state === 'finishing') updateHUD(time);
     updateAudio(dt, time);
+    if (renderer.shadowMap.enabled) {
+      app.perf.shadowTick++;
+      if (app.perf.shadowTick >= app.perf.shadowEvery) {
+        renderer.shadowMap.needsUpdate = true;
+        app.perf.shadowTick = 0;
+      }
+    }
     renderer.render(scene, camera);
+    updateAdaptiveQuality(realDt);
     updateDebug(now);
   }
 
@@ -5926,15 +6191,25 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
 
       const canvas = dom.canvas || $('world');
       dom.canvas = canvas;
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance', stencil: false });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.8));
-      renderer.setSize(window.innerWidth, window.innerHeight, false);
+      isCoarseDevice = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ((navigator.maxTouchPoints || 0) > 0 && window.matchMedia && window.matchMedia('(hover: none)').matches);
+      if (isCoarseDevice || params.get('touch') === '1') document.body.classList.add('is-touch');
+      const detected = detectQuality();
+      const initialProfile = QUALITY_PROFILES[detected.tier];
+      app.perf.forced = detected.forced;
+      app.perf.tier = detected.tier;
+      app.perf.cap = initialProfile.dprCap;
+      app.perf.minScale = initialProfile.minScale;
+      app.perf.shadowEvery = initialProfile.shadowEvery;
+      app.perf.renderScale = 1;
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: initialProfile.antialias, alpha: false, powerPreference: 'high-performance', stencil: false });
+      applyResolution();
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.04;
-      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.enabled = initialProfile.shadows;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      renderer.shadowMap.autoUpdate = true;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
       scene = new THREE.Scene();
       camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.08, 1750);
       app.camPos = new THREE.Vector3(); app.camLook = new THREE.Vector3();
@@ -5957,6 +6232,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       audio.muted = app.prefs.muted; audio.volume = app.prefs.volume;
       audio.settings.engine = app.prefs.engine; audio.settings.tyres = app.prefs.tyres; audio.settings.ambient = app.prefs.ambient;
       physics = new LP.VehiclePhysics(track, world);
+      setQualityTier(detected.tier, true);
       dom.loaderStatus.textContent = 'Прогреваем турбину…';
       dom.loaderBar.style.width = '92%';
       await nextFrame();
@@ -5965,8 +6241,6 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       setupInput();
       applyPrefsUI();
       setText(dom.coinTotal, String(coins.total));
-      const isCoarse = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || ((navigator.maxTouchPoints || 0) > 0 && window.matchMedia && window.matchMedia('(hover: none)').matches);
-      if (isCoarse || params.get('touch') === '1') document.body.classList.add('is-touch');
       const camParam = Number(params.get('cam'));
       if (Number.isFinite(camParam) && camParam >= 0 && camParam <= 2 && params.has('cam')) app.cameraMode = camParam | 0;
       app.state = 'intro';

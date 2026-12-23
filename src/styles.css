@@ -337,7 +337,7 @@ body.is-muted #soundToggle { color: rgba(246, 236, 213, 0.52); }
 .cluster {
   position: absolute; right: clamp(16px, 2.25vw, 38px); bottom: clamp(8px, 1.1vh, 18px);
   width: clamp(270px, 23vw, 334px); aspect-ratio: 1; pointer-events: none;
-  filter: drop-shadow(0 16px 28px rgba(0, 0, 0, 0.28));
+  filter: none;
 }
 #gauge { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cluster__center { position: absolute; left: 50%; top: 47.4%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; }
@@ -515,6 +515,18 @@ body.is-touch .brand__text small { display: none; }
 @keyframes modalUp { from { opacity: 0; transform: translateY(18px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes softPulse { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
 @keyframes coinBump { 0% { transform: scale(1); } 45% { transform: scale(1.11) rotate(-1.6deg); } 100% { transform: scale(1); } }
+
+/* ───────────── Производительность: никаких полноэкранных blur над живым WebGL ───────────── */
+body.is-driving .hud *,
+body.is-driving .topbar *,
+body.quality-medium .app *,
+body.quality-low .app * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.quality-low .grain,
+body.quality-low .boost-overlay,
+body.quality-low .mud-overlay { display: none; }
 
 /* ───────────── Адаптивность ───────────── */
 @media (max-width: 1280px) {

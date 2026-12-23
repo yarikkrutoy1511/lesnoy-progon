@@ -39,6 +39,15 @@
       this.lastLanding = 0;
       this.wheelTravel = [0, 0, 0, 0];
       this.wheelTravelVel = [0, 0, 0, 0];
+      // Предыдущее состояние для интерполяции между шагами физики 120 Гц.
+      this.prevX = 0; this.prevY = 0; this.prevZ = 0; this.prevYaw = 0; this.prevSteerAngle = 0;
+      this.prevQuat = new THREE.Quaternion();
+      this.prevWheelTravel = [0, 0, 0, 0];
+      this._renderState = Object.create(this);
+      this._renderState.quat = new THREE.Quaternion();
+      this._renderState.wheelTravel = [0, 0, 0, 0];
+      this.reverseTimer = 0;
+      this.reverseEngaged = false;
       this.gear = 1;
       this.rpm = this.idleRpm;
       this.boost = 0;
@@ -113,16 +122,44 @@
       this.vy = 0; this.airborne = false; this.airTime = 0;
       this.wheelTravel = [0, 0, 0, 0];
       this.wheelTravelVel = [0, 0, 0, 0];
+      this.reverseTimer = 0; this.reverseEngaged = false;
       this.prevU = f.u;
       this.u = f.u;
       this.region = this.track.regionAt(f.u);
       this.updatePose(0, true);
+      this.syncPrevious();
+    }
+
+    syncPrevious() {
+      this.prevX = this.x; this.prevY = this.y; this.prevZ = this.z;
+      this.prevYaw = this.yaw; this.prevQuat.copy(this.quat);
+      this.prevSteerAngle = this.steerAngle;
+      for (let i = 0; i < 4; i++) this.prevWheelTravel[i] = this.wheelTravel[i];
+      this.renderState(1);
+    }
+
+    // Состояние для отрисовки: линейная интерполяция положения/углов и slerp ориентации.
+    renderState(alpha) {
+      const a = clamp(alpha, 0, 1);
+      const s = this._renderState;
+      s.x = lerp(this.prevX, this.x, a);
+      s.y = lerp(this.prevY, this.y, a);
+      s.z = lerp(this.prevZ, this.z, a);
+      s.yaw = lerp(this.prevYaw, this.yaw, a);
+      s.steerAngle = lerp(this.prevSteerAngle, this.steerAngle, a);
+      s.quat.copy(this.prevQuat).slerp(this.quat, a);
+      for (let i = 0; i < 4; i++) s.wheelTravel[i] = lerp(this.prevWheelTravel[i], this.wheelTravel[i], a);
+      return s;
     }
 
     step(dt, input) {
       dt = Math.min(dt, 1 / 45);
       const T = this.track;
       const wasAirborne = this.airborne;
+      this.prevX = this.x; this.prevY = this.y; this.prevZ = this.z;
+      this.prevYaw = this.yaw; this.prevQuat.copy(this.quat);
+      this.prevSteerAngle = this.steerAngle;
+      for (let i = 0; i < 4; i++) this.prevWheelTravel[i] = this.wheelTravel[i];
       const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
       const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
       let vf = this.vx * fx + this.vz * fz;
@@ -185,14 +222,37 @@
       // Рабочий тормоз и задний ход.
       let braking = 0;
       if (!wasAirborne && brake > 0.01) {
-        if (vf > 0.5) {
+        if (vf > 0.001) {
+          // Плавное рабочее торможение до полной остановки.
           const bd = 17.5 * brake;
           vf = Math.max(0, vf - bd * dt);
           braking = Math.max(braking, brake);
+          this.reverseTimer = 0;
+          this.reverseEngaged = false;
+        } else if (!this.reverseEngaged) {
+          // Небольшая пауза на нуле: багги не «клюёт» назад мгновенно при удержании тормоза.
+          braking = Math.max(braking, brake);
+          if (vf < -0.03) {
+            // Если машина сама катится назад под уклон, сначала останавливаем её тормозом.
+            vf = Math.min(0, vf + 15 * brake * dt);
+            this.reverseTimer = 0;
+          } else {
+            vf = 0;
+            this.reverseTimer += dt;
+            if (this.reverseTimer >= 0.26) {
+              this.reverseEngaged = true;
+              this.reverseTimer = 0;
+            }
+          }
         } else {
+          // Задний ход включается только после осознанной паузы на тормозе.
           const revAcc = (type === 'mud' ? 3.15 : 6.0) * brake * (1 + 0.2 * this.boost);
           vf = Math.max(-9.2, vf - revAcc * dt);
+          braking = Math.max(braking, Math.min(1, brake * 0.65));
         }
+      } else if (!wasAirborne) {
+        this.reverseTimer = 0;
+        this.reverseEngaged = false;
       }
       // Ручник блокирует задние колёса и помогает закинуть корму.
       if (handbrake) {
