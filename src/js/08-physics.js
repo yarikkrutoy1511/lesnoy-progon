@@ -222,33 +222,32 @@
       // Рабочий тормоз и задний ход.
       let braking = 0;
       if (!wasAirborne && brake > 0.01) {
-        if (vf > 0.001) {
+        if (this.reverseEngaged) {
+          // Задний ход уже включён. Тяги достаточно и на грунтовой обочине, и на лесном
+          // подъёме; на болоте она намеренно слабее.
+          const revAcc = (type === 'mud' ? 4.0 : 8.4) * brake * (1 + 0.24 * this.boost);
+          vf = Math.max(-9.2, Math.min(0, vf) - revAcc * dt);
+          braking = Math.max(braking, Math.min(1, brake * 0.65));
+        } else if (vf > 0.12) {
           // Плавное рабочее торможение до полной остановки.
-          const bd = 17.5 * brake;
-          vf = Math.max(0, vf - bd * dt);
+          vf = Math.max(0, vf - 17.5 * brake * dt);
           braking = Math.max(braking, brake);
           this.reverseTimer = 0;
-          this.reverseEngaged = false;
-        } else if (!this.reverseEngaged) {
-          // Небольшая пауза на нуле: багги не «клюёт» назад мгновенно при удержании тормоза.
+        } else if (vf < -0.12) {
+          // Машина катится назад под уклон: сначала останавливаем её тормозом.
+          vf = Math.min(0, vf + 15 * brake * dt);
           braking = Math.max(braking, brake);
-          if (vf < -0.03) {
-            // Если машина сама катится назад под уклон, сначала останавливаем её тормозом.
-            vf = Math.min(0, vf + 15 * brake * dt);
-            this.reverseTimer = 0;
-          } else {
-            vf = 0;
-            this.reverseTimer += dt;
-            if (this.reverseTimer >= 0.26) {
-              this.reverseEngaged = true;
-              this.reverseTimer = 0;
-            }
-          }
+          this.reverseTimer = 0;
         } else {
-          // Задний ход включается только после осознанной паузы на тормозе.
-          const revAcc = (type === 'mud' ? 3.15 : 6.0) * brake * (1 + 0.2 * this.boost);
-          vf = Math.max(-9.2, vf - revAcc * dt);
-          braking = Math.max(braking, Math.min(1, brake * 0.65));
+          // Пауза на нуле. Небольшой остаток скорости от уклона или отскока от ствола
+          // не сбрасывает таймер: иначе вне ровной дороги задний ход не включался бы.
+          vf = 0;
+          braking = Math.max(braking, brake);
+          this.reverseTimer += dt;
+          if (this.reverseTimer >= 0.26) {
+            this.reverseEngaged = true;
+            this.reverseTimer = 0;
+          }
         }
       } else if (!wasAirborne) {
         this.reverseTimer = 0;
@@ -279,7 +278,7 @@
         } else {
           decel += 0.13 * av + 0.0028 * vf * vf;
         }
-        if (throttle < 0.06 && av > 0.2) decel += (0.72 + (this.rpm / 7200) * 0.68) * (1 - mud * 0.62);
+        if (throttle < 0.06 && brake < 0.05 && av > 0.2) decel += (0.72 + (this.rpm / 7200) * 0.68) * (1 - mud * 0.62);
         if (braking < 0.02 && throttle < 0.05 && av < 0.38) {
           // Стояночный эффект: на уклоне багги не скатывается само по себе.
           vf *= Math.exp(-11 * dt);

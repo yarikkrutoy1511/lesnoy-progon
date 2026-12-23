@@ -1737,6 +1737,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
   const WORLD_SIZE = 1500;
   const FOREST_RADIUS = 682;
   const DRIVE_BOUND = 712;
+  const START_CLEARING_RADIUS = 34;
 
   function shadow(mesh, cast = true, receive = true) {
     mesh.castShadow = cast;
@@ -2247,6 +2248,8 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       let total = 0;
       const target = quotas.spruce + quotas.pine + quotas.birch;
       let tries = 0;
+      const startFrame = track.frameAtProgress(track.startU);
+      const clearingR2 = START_CLEARING_RADIUS * START_CLEARING_RADIUS;
 
       while (total < target && tries < 160000) {
         tries++;
@@ -2254,6 +2257,9 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
         const radius = Math.sqrt(r()) * FOREST_RADIUS;
         const x = Math.cos(angle) * radius;
         const z = Math.sin(angle) * radius;
+        // Стартовая поляна шире придорожного коридора: с линии старта можно свободно
+        // уехать влево или вправо по лугу, не встречая ствол сразу за обочиной.
+        if ((x - startFrame.x) * (x - startFrame.x) + (z - startFrame.z) * (z - startFrame.z) < clearingR2) continue;
         const info = track.nearest(x, z);
         const d = Math.abs(info.lat);
         if (d < 8.65) continue;
@@ -2303,6 +2309,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       const tint = new THREE.Color();
       this.forestMeshes = [];
       this.forestBatches = [];
+      this._treeColliders = [];
 
       const specs = {
         spruce: {
@@ -2325,6 +2332,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
         const trunkGeo = makeTrunkGeometry(spec.bottomR, spec.topR);
         const trunks = new THREE.InstancedMesh(trunkGeo, spec.bark, list.length);
         const crowns = new THREE.InstancedMesh(spec.foliage, spec.material, list.length);
+        const batch = { trunks, crowns, total: list.length, type, activeCount: list.length };
         for (let i = 0; i < list.length; i++) {
           const t = list[i];
           dummy.position.set(t.x, t.y - 0.08, t.z);
@@ -2341,7 +2349,8 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
           trunks.setMatrixAt(i, dummy.matrix);
           // Ствол толще у земли; для столкновений берём немного меньший радиус.
           const trunkRadius = spec.bottomR * spec.baseHeight * t.scale * spec.collision;
-          this.addCollider(t.x, t.z, trunkRadius, 'tree');
+          const collider = this.addCollider(t.x, t.z, trunkRadius, 'tree');
+          this._treeColliders.push({ collider, batch, index: i });
         }
         trunks.instanceMatrix.needsUpdate = true;
         crowns.instanceMatrix.needsUpdate = true;
@@ -2353,7 +2362,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
         this.scene.add(trunks);
         this.scene.add(crowns);
         this.forestMeshes.push(trunks, crowns);
-        this.forestBatches.push({ trunks, crowns, total: list.length });
+        this.forestBatches.push(batch);
         if (type === 'spruce') {
           this.spruceFoliageGeo = spec.foliage;
           this.spruceMaterial = spec.material;
@@ -2459,6 +2468,8 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       const rockGeo = makeRockGeometry();
       const rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
       const rocks = [];
+      const clearCenter = track.frameAtProgress(track.startU);
+      const rockClearingR2 = START_CLEARING_RADIUS * START_CLEARING_RADIUS;
       for (let i = 0; i < 270; i++) {
         let x, z, info, ok = false;
         for (let k = 0; k < 8 && !ok; k++) {
@@ -2471,6 +2482,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
             const a = r() * TAU, rad = 60 + r() * 540;
             x = Math.cos(a) * rad; z = Math.sin(a) * rad;
           }
+          if ((x - clearCenter.x) * (x - clearCenter.x) + (z - clearCenter.z) * (z - clearCenter.z) < rockClearingR2) continue;
           info = track.nearest(x, z);
           if (Math.abs(info.lat) > track.halfWidth + 1.45) ok = true;
         }
@@ -2572,11 +2584,18 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
           const count = Math.max(1, Math.floor(b.total * treeFactor));
           b.trunks.count = count;
           b.crowns.count = count;
+          b.activeCount = count;
         }
+      }
+      // Коллизии должны принадлежать только реально нарисованным стволам. Иначе на
+      // облегчённом профиле можно было въехать в невидимое дерево, как в стену.
+      if (this._treeColliders) {
+        for (const entry of this._treeColliders) entry.collider.active = entry.index < entry.batch.activeCount;
       }
       if (this.saplings && this._saplingTotal) this.saplings.count = Math.max(1, Math.floor(this._saplingTotal * (level === 'low' ? 0.42 : level === 'medium' ? 0.76 : 1)));
       if (this.grass && this._grassTotal) this.grass.count = Math.max(1, Math.floor(this._grassTotal * (level === 'low' ? 0.45 : level === 'medium' ? 0.78 : 1)));
-      if (this.rocks && this._rockTotal) this.rocks.count = Math.max(1, Math.floor(this._rockTotal * (level === 'low' ? 0.55 : level === 'medium' ? 0.82 : 1)));
+      // Камни оставляем целиком: их немного, зато каждый видимый валун имеет честную коллизию.
+      if (this.rocks && this._rockTotal) this.rocks.count = this._rockTotal;
       for (let i = 0; i < this.wisps.length; i++) {
         this.wisps[i].sprite.visible = level === 'high' || (level === 'medium' ? i % 2 === 0 : i % 4 === 0);
       }
@@ -2586,7 +2605,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     }
 
     addCollider(x, z, r, kind) {
-      const c = { x, z, r, kind };
+      const c = { x, z, r, kind, active: true };
       this.colliders.push(c);
       return c;
     }
@@ -2599,6 +2618,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       const rr = radius + 1.4;
       for (let i = 0; i < this.colliders.length; i++) {
         const c = this.colliders[i];
+        if (c.active === false) continue;
         const dx = c.x - x, dz = c.z - z;
         if (dx * dx + dz * dz < rr * rr) out.push(c);
       }
@@ -4554,33 +4574,32 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       // Рабочий тормоз и задний ход.
       let braking = 0;
       if (!wasAirborne && brake > 0.01) {
-        if (vf > 0.001) {
+        if (this.reverseEngaged) {
+          // Задний ход уже включён. Тяги достаточно и на грунтовой обочине, и на лесном
+          // подъёме; на болоте она намеренно слабее.
+          const revAcc = (type === 'mud' ? 4.0 : 8.4) * brake * (1 + 0.24 * this.boost);
+          vf = Math.max(-9.2, Math.min(0, vf) - revAcc * dt);
+          braking = Math.max(braking, Math.min(1, brake * 0.65));
+        } else if (vf > 0.12) {
           // Плавное рабочее торможение до полной остановки.
-          const bd = 17.5 * brake;
-          vf = Math.max(0, vf - bd * dt);
+          vf = Math.max(0, vf - 17.5 * brake * dt);
           braking = Math.max(braking, brake);
           this.reverseTimer = 0;
-          this.reverseEngaged = false;
-        } else if (!this.reverseEngaged) {
-          // Небольшая пауза на нуле: багги не «клюёт» назад мгновенно при удержании тормоза.
+        } else if (vf < -0.12) {
+          // Машина катится назад под уклон: сначала останавливаем её тормозом.
+          vf = Math.min(0, vf + 15 * brake * dt);
           braking = Math.max(braking, brake);
-          if (vf < -0.03) {
-            // Если машина сама катится назад под уклон, сначала останавливаем её тормозом.
-            vf = Math.min(0, vf + 15 * brake * dt);
-            this.reverseTimer = 0;
-          } else {
-            vf = 0;
-            this.reverseTimer += dt;
-            if (this.reverseTimer >= 0.26) {
-              this.reverseEngaged = true;
-              this.reverseTimer = 0;
-            }
-          }
+          this.reverseTimer = 0;
         } else {
-          // Задний ход включается только после осознанной паузы на тормозе.
-          const revAcc = (type === 'mud' ? 3.15 : 6.0) * brake * (1 + 0.2 * this.boost);
-          vf = Math.max(-9.2, vf - revAcc * dt);
-          braking = Math.max(braking, Math.min(1, brake * 0.65));
+          // Пауза на нуле. Небольшой остаток скорости от уклона или отскока от ствола
+          // не сбрасывает таймер: иначе вне ровной дороги задний ход не включался бы.
+          vf = 0;
+          braking = Math.max(braking, brake);
+          this.reverseTimer += dt;
+          if (this.reverseTimer >= 0.26) {
+            this.reverseEngaged = true;
+            this.reverseTimer = 0;
+          }
         }
       } else if (!wasAirborne) {
         this.reverseTimer = 0;
@@ -4611,7 +4630,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
         } else {
           decel += 0.13 * av + 0.0028 * vf * vf;
         }
-        if (throttle < 0.06 && av > 0.2) decel += (0.72 + (this.rpm / 7200) * 0.68) * (1 - mud * 0.62);
+        if (throttle < 0.06 && brake < 0.05 && av > 0.2) decel += (0.72 + (this.rpm / 7200) * 0.68) * (1 - mud * 0.62);
         if (braking < 0.02 && throttle < 0.05 && av < 0.38) {
           // Стояночный эффект: на уклоне багги не скатывается само по себе.
           vf *= Math.exp(-11 * dt);

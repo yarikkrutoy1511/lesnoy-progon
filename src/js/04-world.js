@@ -12,6 +12,7 @@
   const WORLD_SIZE = 1500;
   const FOREST_RADIUS = 682;
   const DRIVE_BOUND = 712;
+  const START_CLEARING_RADIUS = 34;
 
   function shadow(mesh, cast = true, receive = true) {
     mesh.castShadow = cast;
@@ -522,6 +523,8 @@
       let total = 0;
       const target = quotas.spruce + quotas.pine + quotas.birch;
       let tries = 0;
+      const startFrame = track.frameAtProgress(track.startU);
+      const clearingR2 = START_CLEARING_RADIUS * START_CLEARING_RADIUS;
 
       while (total < target && tries < 160000) {
         tries++;
@@ -529,6 +532,9 @@
         const radius = Math.sqrt(r()) * FOREST_RADIUS;
         const x = Math.cos(angle) * radius;
         const z = Math.sin(angle) * radius;
+        // Стартовая поляна шире придорожного коридора: с линии старта можно свободно
+        // уехать влево или вправо по лугу, не встречая ствол сразу за обочиной.
+        if ((x - startFrame.x) * (x - startFrame.x) + (z - startFrame.z) * (z - startFrame.z) < clearingR2) continue;
         const info = track.nearest(x, z);
         const d = Math.abs(info.lat);
         if (d < 8.65) continue;
@@ -578,6 +584,7 @@
       const tint = new THREE.Color();
       this.forestMeshes = [];
       this.forestBatches = [];
+      this._treeColliders = [];
 
       const specs = {
         spruce: {
@@ -600,6 +607,7 @@
         const trunkGeo = makeTrunkGeometry(spec.bottomR, spec.topR);
         const trunks = new THREE.InstancedMesh(trunkGeo, spec.bark, list.length);
         const crowns = new THREE.InstancedMesh(spec.foliage, spec.material, list.length);
+        const batch = { trunks, crowns, total: list.length, type, activeCount: list.length };
         for (let i = 0; i < list.length; i++) {
           const t = list[i];
           dummy.position.set(t.x, t.y - 0.08, t.z);
@@ -616,7 +624,8 @@
           trunks.setMatrixAt(i, dummy.matrix);
           // Ствол толще у земли; для столкновений берём немного меньший радиус.
           const trunkRadius = spec.bottomR * spec.baseHeight * t.scale * spec.collision;
-          this.addCollider(t.x, t.z, trunkRadius, 'tree');
+          const collider = this.addCollider(t.x, t.z, trunkRadius, 'tree');
+          this._treeColliders.push({ collider, batch, index: i });
         }
         trunks.instanceMatrix.needsUpdate = true;
         crowns.instanceMatrix.needsUpdate = true;
@@ -628,7 +637,7 @@
         this.scene.add(trunks);
         this.scene.add(crowns);
         this.forestMeshes.push(trunks, crowns);
-        this.forestBatches.push({ trunks, crowns, total: list.length });
+        this.forestBatches.push(batch);
         if (type === 'spruce') {
           this.spruceFoliageGeo = spec.foliage;
           this.spruceMaterial = spec.material;
@@ -734,6 +743,8 @@
       const rockGeo = makeRockGeometry();
       const rockMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
       const rocks = [];
+      const clearCenter = track.frameAtProgress(track.startU);
+      const rockClearingR2 = START_CLEARING_RADIUS * START_CLEARING_RADIUS;
       for (let i = 0; i < 270; i++) {
         let x, z, info, ok = false;
         for (let k = 0; k < 8 && !ok; k++) {
@@ -746,6 +757,7 @@
             const a = r() * TAU, rad = 60 + r() * 540;
             x = Math.cos(a) * rad; z = Math.sin(a) * rad;
           }
+          if ((x - clearCenter.x) * (x - clearCenter.x) + (z - clearCenter.z) * (z - clearCenter.z) < rockClearingR2) continue;
           info = track.nearest(x, z);
           if (Math.abs(info.lat) > track.halfWidth + 1.45) ok = true;
         }
@@ -847,11 +859,18 @@
           const count = Math.max(1, Math.floor(b.total * treeFactor));
           b.trunks.count = count;
           b.crowns.count = count;
+          b.activeCount = count;
         }
+      }
+      // Коллизии должны принадлежать только реально нарисованным стволам. Иначе на
+      // облегчённом профиле можно было въехать в невидимое дерево, как в стену.
+      if (this._treeColliders) {
+        for (const entry of this._treeColliders) entry.collider.active = entry.index < entry.batch.activeCount;
       }
       if (this.saplings && this._saplingTotal) this.saplings.count = Math.max(1, Math.floor(this._saplingTotal * (level === 'low' ? 0.42 : level === 'medium' ? 0.76 : 1)));
       if (this.grass && this._grassTotal) this.grass.count = Math.max(1, Math.floor(this._grassTotal * (level === 'low' ? 0.45 : level === 'medium' ? 0.78 : 1)));
-      if (this.rocks && this._rockTotal) this.rocks.count = Math.max(1, Math.floor(this._rockTotal * (level === 'low' ? 0.55 : level === 'medium' ? 0.82 : 1)));
+      // Камни оставляем целиком: их немного, зато каждый видимый валун имеет честную коллизию.
+      if (this.rocks && this._rockTotal) this.rocks.count = this._rockTotal;
       for (let i = 0; i < this.wisps.length; i++) {
         this.wisps[i].sprite.visible = level === 'high' || (level === 'medium' ? i % 2 === 0 : i % 4 === 0);
       }
@@ -861,7 +880,7 @@
     }
 
     addCollider(x, z, r, kind) {
-      const c = { x, z, r, kind };
+      const c = { x, z, r, kind, active: true };
       this.colliders.push(c);
       return c;
     }
@@ -874,6 +893,7 @@
       const rr = radius + 1.4;
       for (let i = 0; i < this.colliders.length; i++) {
         const c = this.colliders[i];
+        if (c.active === false) continue;
         const dx = c.x - x, dz = c.z - z;
         if (dx * dx + dz * dz < rr * rr) out.push(c);
       }
