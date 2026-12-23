@@ -4982,7 +4982,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
   ].forEach((id) => { dom[id] = $(id); });
 
   let renderer, scene, camera, track, world, buggy, effects, audio, physics, coins;
-  let gaugeCtx = null, mapTransform = null;
+  let gaugeCtx = null, gaugeBackground = null, gaugeBackgroundTouch = null, mapTransform = null;
   let lastTime = 0, accumulator = 0, fpsSmooth = 60, debugLast = 0, isCoarseDevice = false;
   const keys = new Set();
   const touch = { left: false, right: false, throttle: false, brake: false, handbrake: false, boost: false };
@@ -4993,10 +4993,11 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     currentRegion: null, zoneHideAt: 0, toastHideAt: 0,
     dustAcc: 0, mudAcc: 0, exhaustAcc: 0, leafAcc: 0, mistAcc: 0, dustSide: 0, exhaustSide: 0,
     best: null, lastLapAt: 0, newRecord: false, coinCombo: 0, lastCoinAt: -10,
+    hudDrawAt: -1, boostingClass: false, mudOverlayOpacity: '',
     prefs: { muted: false, volume: 0.8, engine: 0.8, tyres: 0.8, ambient: 0.65 },
     domCache: {},
     quality: 'high',
-    perf: { tier: 'high', forced: false, renderScale: 1, cap: 1, shadowEvery: 2, shadowTick: 0, frames: 0, time: 0, fps: 60, good: 0, warmup: 0 },
+    perf: { tier: 'high', forced: false, lockTier: false, renderScale: 1, cap: 1, shadowEvery: 2, shadowTick: 0, frames: 0, time: 0, fps: 60, good: 0, warmup: 0 },
   };
   LP.game = { app };
 
@@ -5117,15 +5118,14 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
   }
 
   // ───────────────────────────── Спидометр ─────────────────────────────
-  function drawGauge() {
-    if (!gaugeCtx) return;
-    const ctx = gaugeCtx, W = 700, cx = 350, cy = 350, TAU = Math.PI * 2;
-    const rpm = physics.rpm;
-    const touchMode = document.body.classList.contains('is-touch');
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, W, W);
+  // Неподвижная часть спидометра (диск, шкала, деления) рисуется один раз в
+  // отдельный canvas 700×700. В каждом кадре остаётся только дуга оборотов и точка.
+  function buildGaugeBackground(touchMode) {
+    const bg = document.createElement('canvas');
+    bg.width = 700; bg.height = 700;
+    const ctx = bg.getContext('2d');
+    const cx = 350, cy = 350, TAU = Math.PI * 2;
     ctx.save();
-    // Тёмный диск с мягким тёплым рассеянным светом.
     const disc = ctx.createRadialGradient(cx - 40, cy - 90, 30, cx, cy, 336);
     disc.addColorStop(0, 'rgba(27, 43, 33, 0.86)');
     disc.addColorStop(0.62, 'rgba(14, 27, 20, 0.81)');
@@ -5136,19 +5136,14 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     ctx.lineWidth = 2.2; ctx.strokeStyle = 'rgba(246,236,213,0.17)'; ctx.stroke();
     ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(246,236,213,0.07)';
     ctx.beginPath(); ctx.arc(cx, cy, 205, 0, TAU); ctx.stroke();
-
     const start = Math.PI * 0.75, sweep = Math.PI * 1.5, maxRpm = 8000, arcR = 288;
-    // Фоновая дуга.
     ctx.lineCap = 'round'; ctx.lineWidth = 18;
     ctx.strokeStyle = 'rgba(246,236,213,0.105)';
     ctx.beginPath(); ctx.arc(cx, cy, arcR, start, start + sweep); ctx.stroke();
-    // Красная зона.
     const redStart = start + sweep * (6500 / maxRpm);
     ctx.strokeStyle = 'rgba(255,86,48,0.28)'; ctx.beginPath(); ctx.arc(cx, cy, arcR, redStart, start + sweep); ctx.stroke();
-    // Деления и числа.
     for (let i = 0; i <= 16; i++) {
-      const f = i / 16;
-      const a = start + sweep * f;
+      const a = start + sweep * (i / 16);
       const major = i % 2 === 0;
       const r1 = 322, r2 = major ? 303 : 313;
       const red = i >= 13;
@@ -5164,7 +5159,29 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
         ctx.restore();
       }
     }
-    // Активная дуга и светящаяся точка.
+    ctx.save();
+    ctx.font = '500 15px "JetBrains Mono", Consolas, monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(246,236,213,0.39)';
+    ctx.fillText('×1000  ОБ/МИН', cx, 510);
+    ctx.restore();
+    ctx.restore();
+    return bg;
+  }
+
+  function drawGauge() {
+    if (!gaugeCtx) return;
+    const touchMode = document.body.classList.contains('is-touch');
+    if (!gaugeBackground || gaugeBackgroundTouch !== touchMode) {
+      gaugeBackground = buildGaugeBackground(touchMode);
+      gaugeBackgroundTouch = touchMode;
+    }
+    const ctx = gaugeCtx, W = 700, cx = 350, cy = 350, TAU = Math.PI * 2;
+    const rpm = physics.rpm;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, W);
+    ctx.drawImage(gaugeBackground, 0, 0);
+    const start = Math.PI * 0.75, sweep = Math.PI * 1.5, maxRpm = 8000, arcR = 288;
     const frac = clamp(rpm / maxRpm, 0.012, 1);
     const endAngle = start + sweep * frac;
     const arcGrad = ctx.createLinearGradient(cx - 290, cy + 160, cx + 210, cy - 220);
@@ -5178,15 +5195,6 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     ctx.save();
     ctx.shadowColor = 'rgba(255,168,86,0.95)'; ctx.shadowBlur = 18;
     ctx.fillStyle = '#fff4d8'; ctx.beginPath(); ctx.arc(dx, dy, 12, 0, TAU); ctx.fill();
-    ctx.restore();
-
-    // Подпись шкалы.
-    ctx.save();
-    ctx.font = '500 15px "JetBrains Mono", Consolas, monospace';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(246,236,213,0.39)';
-    ctx.fillText('×1000  ОБ/МИН', cx, 510);
-    ctx.restore();
     ctx.restore();
   }
 
@@ -5302,10 +5310,16 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     // Сенсорные устройства больше не отправляются в «эконом» скопом: современные
     // iPhone/Android стартуют с полной графикой (AA, тени, весь лес, все источники света).
     // Если конкретный GPU не тянет 60 FPS, адаптация сама спустится на medium/low.
-    if (mobile) return { tier: 'high', forced: false };
+    if (mobile) {
+      // Флагманские экраны (3× DPR) и многоядерные SoC не режем автоматически:
+      // даже короткая просадка на стартовом экране не должна портить графику.
+      const cores = navigator.hardwareConcurrency || 0;
+      const flagship = (window.devicePixelRatio || 1) >= 2.75 && (cores === 0 || cores >= 6);
+      return { tier: 'high', forced: false, lockTier: flagship };
+    }
     // На настольных ПК стартуем со среднего профиля: он уже лёгкий и с тенями,
     // а если конкретному GPU всё равно не хватает 60 FPS — автоматически перейдём на low.
-    return { tier: 'medium', forced: false };
+    return { tier: 'medium', forced: false, lockTier: false };
   }
 
   function applyResolution() {
@@ -5375,7 +5389,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     const fps = p.frames / p.time;
     p.fps = fps;
     p.frames = 0; p.time = 0;
-    if (p.forced) return;
+    if (p.forced || p.lockTier) return;
     if (fps < 57) {
       if (p.renderScale > p.minScale + 0.025) {
         p.renderScale = Math.max(p.minScale, p.renderScale - 0.12);
@@ -5653,6 +5667,10 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
   }
 
   function updateHUD(time) {
+    // Приборы и текст обновляются 30 раз в секунду даже на 60/120 Гц дисплее.
+    // Экономия CPU особенно заметна на телефоне; таймер и физика идут с полной частотой.
+    if (time - app.hudDrawAt < 1 / 34) return;
+    app.hudDrawAt = time;
     const p = physics;
     const timeText = formatTime(app.state === 'finishing' || app.state === 'results' ? app.finalTime : app.elapsed);
     setText(dom.timer, timeText);
@@ -5993,8 +6011,15 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     if (app.zoneHideAt && now > app.zoneHideAt) { dom.zoneBanner.classList.remove('is-visible'); app.zoneHideAt = 0; }
     if (app.toastHideAt && now > app.toastHideAt) { dom.toast.classList.remove('is-visible'); app.toastHideAt = 0; }
     const boosting = app.state === 'driving' && p.boostActive && p.boost > 0.12;
-    document.body.classList.toggle('is-boosting', boosting);
-    dom.mudOverlay.style.opacity = String(clamp01(p.mud * 0.7 + p.mudCoating * 0.12));
+    if (app.boostingClass !== boosting) {
+      app.boostingClass = boosting;
+      document.body.classList.toggle('is-boosting', boosting);
+    }
+    const mudOpacity = clamp01(p.mud * 0.7 + p.mudCoating * 0.12).toFixed(2);
+    if (app.mudOverlayOpacity !== mudOpacity) {
+      app.mudOverlayOpacity = mudOpacity;
+      dom.mudOverlay.style.opacity = mudOpacity;
+    }
   }
 
   // ───────────────────────────── Камера ─────────────────────────────
@@ -6128,7 +6153,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       `xyz ${p.x.toFixed(1)} ${p.y.toFixed(2)} ${p.z.toFixed(1)}   yaw ${(p.yaw * 180 / Math.PI).toFixed(0)}`,
       `particles ${effects ? effects.parts.length : 0}   camera ${app.cameraMode} fov ${app.camFov.toFixed(1)}   coins ${coins ? coins.collected : 0}/${coins ? coins.total : 0}`,
       `audio ${audio && audio.ready ? audio.ctx.state : 'off'}   draw ${renderer.info.render.calls} tris ${(renderer.info.render.triangles / 1000).toFixed(0)}k`,
-      `quality ${app.perf.tier}${app.perf.forced ? '*' : ''}   fpsAvg ${app.perf.fps.toFixed(1)}   scale ${app.perf.renderScale.toFixed(2)}   pixelRatio ${renderer.getPixelRatio().toFixed(2)}   shadows ${renderer.shadowMap.enabled ? app.perf.shadowEvery + 'f' : 'off'}`,
+      `quality ${app.perf.tier}${app.perf.forced ? '*' : app.perf.lockTier ? '+locked' : ''}   fpsAvg ${app.perf.fps.toFixed(1)}   scale ${app.perf.renderScale.toFixed(2)}   pixelRatio ${renderer.getPixelRatio().toFixed(2)}   shadows ${renderer.shadowMap.enabled ? app.perf.shadowEvery + 'f' : 'off'}`,
     ].join('\n');
   }
 
@@ -6217,6 +6242,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       const detected = detectQuality();
       const initialProfile = QUALITY_PROFILES[detected.tier];
       app.perf.forced = detected.forced;
+      app.perf.lockTier = !!detected.lockTier;
       app.perf.tier = detected.tier;
       app.perf.cap = initialProfile.dprCap;
       app.perf.minScale = initialProfile.minScale;
