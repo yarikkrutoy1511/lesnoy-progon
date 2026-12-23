@@ -9,7 +9,7 @@
   const AUTO = params.get('autopilot') === '1' || params.get('demo') === '1';
   const FIXED = 1 / 120;
   const QUALITY_PROFILES = {
-    high: { antialias: true, dprCap: 1.75, minScale: 0.72, shadows: true, shadowEvery: 2 },
+    high: { antialias: true, dprCap: 1.6, minScale: 0.72, shadows: true, shadowEvery: 3 },
     medium: { antialias: true, dprCap: 1.25, minScale: 0.68, shadows: true, shadowEvery: 3 },
     low: { antialias: false, dprCap: 1.0, minScale: 0.62, shadows: false, shadowEvery: 0 },
   };
@@ -363,11 +363,10 @@
     // iPhone/Android стартуют с полной графикой (AA, тени, весь лес, все источники света).
     // Если конкретный GPU не тянет 60 FPS, адаптация сама спустится на medium/low.
     if (mobile) {
-      // Флагманские экраны (3× DPR) и многоядерные SoC не режем автоматически:
-      // даже короткая просадка на стартовом экране не должна портить графику.
-      const cores = navigator.hardwareConcurrency || 0;
-      const flagship = (window.devicePixelRatio || 1) >= 2.75 && (cores === 0 || cores >= 6);
-      return { tier: 'high', forced: false, lockTier: flagship };
+      // Мобильная графика неприкосновенна: никаких автоматических понижений
+      // разрешения, теней или плотности леса во время игры — независимо от модели
+      // телефона, числа ядер и того, как браузер сообщает о железе.
+      return { tier: 'high', forced: false, lockTier: true, mobile: true };
     }
     // На настольных ПК стартуем со среднего профиля: он уже лёгкий и с тенями,
     // а если конкретному GPU всё равно не хватает 60 FPS — автоматически перейдём на low.
@@ -399,7 +398,9 @@
     document.body.classList.toggle('quality-medium', tier === 'medium');
     document.body.classList.toggle('quality-low', tier === 'low');
     if (world) world.setQuality(tier);
-    if (buggy) buggy.setQuality(tier);
+    // На телефоне оставляем оба полноценных головных прожектора и яркую LED-оптику,
+    // но не тратим пиксельный шейдер на дополнительный верхний прожектор и нижнюю подсветку.
+    if (buggy) buggy.setQuality(p.mobile && tier === 'high' ? 'medium' : tier);
     if (effects) effects.setQuality(tier);
     if (renderer) {
       if (profile.shadows) {
@@ -1295,6 +1296,7 @@
       const initialProfile = QUALITY_PROFILES[detected.tier];
       app.perf.forced = detected.forced;
       app.perf.lockTier = !!detected.lockTier;
+      app.perf.mobile = !!detected.mobile;
       app.perf.tier = detected.tier;
       app.perf.cap = initialProfile.dprCap;
       app.perf.minScale = initialProfile.minScale;
