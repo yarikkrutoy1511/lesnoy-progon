@@ -4977,7 +4977,7 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     prefs: { muted: false, volume: 0.8, engine: 0.8, tyres: 0.8, ambient: 0.65 },
     domCache: {},
     quality: 'high',
-    perf: { tier: 'high', forced: false, renderScale: 1, cap: 1, shadowEvery: 2, shadowTick: 0, frames: 0, time: 0, fps: 60, good: 0 },
+    perf: { tier: 'high', forced: false, renderScale: 1, cap: 1, shadowEvery: 2, shadowTick: 0, frames: 0, time: 0, fps: 60, good: 0, warmup: 0 },
   };
   LP.game = { app };
 
@@ -5280,10 +5280,9 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     if (QUALITY_PROFILES[requested]) return { tier: requested, forced: true };
     const uaMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') || !!(navigator.userAgentData && navigator.userAgentData.mobile);
     if (isCoarseDevice || uaMobile || params.get('touch') === '1') return { tier: 'low', forced: false };
-    const cores = navigator.hardwareConcurrency || 4;
-    const mem = navigator.deviceMemory || 4;
-    if (cores <= 4 || mem <= 4) return { tier: 'medium', forced: false };
-    return { tier: 'high', forced: false };
+    // На настольных ПК стартуем со среднего профиля: он уже лёгкий и с тенями,
+    // а если конкретному GPU всё равно не хватает 60 FPS — автоматически перейдём на low.
+    return { tier: 'medium', forced: false };
   }
 
   function applyResolution() {
@@ -5334,38 +5333,35 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     }
   }
 
-  // Автоматическая подстройка под устройство: сначала плавно снижаем внутреннее
-  // разрешение, затем облегчаем эффекты/свет и тени. Цель — удерживать ~60 FPS.
+  // Автоматическая подстройка под устройство. Только вниз, без обратного повышения:
+  // так исключены колебания разрешения и моргание canvas. Любое изменение применяется
+  // ДО renderer.render() в текущем кадре, когда буфер уже будет сразу заполнен сценой.
   function updateAdaptiveQuality(realDt) {
     const p = app.perf;
     if (!p || app.state === 'paused') return;
+    // После смены профиля шейдеры компилируются заново: один такой кадр длинный.
+    // Даём ему прогреться и не считаем этот технический всплеск просадкой FPS.
+    if (p.warmup > 0) {
+      p.warmup -= Math.min(realDt, 0.25);
+      p.frames = 0; p.time = 0;
+      return;
+    }
     p.frames++;
     p.time += Math.min(realDt, 0.25);
-    if (p.time < 0.9) return;
+    if (p.time < 1.5) return;
     const fps = p.frames / p.time;
     p.fps = fps;
     p.frames = 0; p.time = 0;
     if (p.forced) return;
     if (fps < 57) {
-      p.good = 0;
       if (p.renderScale > p.minScale + 0.025) {
         p.renderScale = Math.max(p.minScale, p.renderScale - 0.12);
         applyResolution();
       } else if (p.tier !== 'low') {
+        const oldTier = p.tier;
         setQualityTier(p.tier === 'high' ? 'medium' : 'low');
-      } else if (p.renderScale > 0.57) {
-        p.renderScale = Math.max(0.56, p.renderScale - 0.06);
-        applyResolution();
+        if (p.tier !== oldTier) p.warmup = 1.4;
       }
-    } else if (fps >= 59) {
-      p.good++;
-      if (p.good >= 4 && p.renderScale < 1) {
-        p.renderScale = Math.min(1, p.renderScale + 0.05);
-        p.good = 0;
-        applyResolution();
-      }
-    } else {
-      p.good = 0;
     }
   }
 
@@ -6159,6 +6155,9 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
     }
     if (app.state === 'driving' || app.state === 'finishing') updateHUD(time);
     updateAudio(dt, time);
+    // Сначала (возможно) корректируем размер буфера/профиль, и только потом рисуем кадр:
+    // очищенный при resize canvas никогда не попадает на экран пустым.
+    updateAdaptiveQuality(realDt);
     if (renderer.shadowMap.enabled) {
       app.perf.shadowTick++;
       if (app.perf.shadowTick >= app.perf.shadowEvery) {
@@ -6167,7 +6166,6 @@ function(t,e){"object"==typeof exports&&"undefined"!=typeof module?e(exports):"f
       }
     }
     renderer.render(scene, camera);
-    updateAdaptiveQuality(realDt);
     updateDebug(now);
   }
 
